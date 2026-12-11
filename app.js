@@ -1,0 +1,185 @@
+import {all,get,put,del,dump,merge,wipe} from './db.js';
+import {importDeck,validate} from './deck.js';
+import {grade,isDue,isKnown,dayKey} from './srs.js';
+import {getCfg,setCfg,syncNow} from './sync.js';
+
+const $=s=>document.querySelector(s), app=$('#app');
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ico={today:'<path d="M12 3v2M12 19v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M3 12h2M19 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4"/><circle cx="12" cy="12" r="4"/>',
+ acad:'<path d="M3 8l9-4 9 4-9 4-9-4z"/><path d="M7 10.5V15c0 1.5 2.2 3 5 3s5-1.5 5-3v-4.5"/>',
+ brain:'<path d="M9 4a3 3 0 0 0-3 3 3 3 0 0 0-2 5 3 3 0 0 0 2 5 3 3 0 0 0 6 1V4a3 3 0 0 0-3 0zM15 4a3 3 0 0 1 3 3 3 3 0 0 1 2 5 3 3 0 0 1-2 5 3 3 0 0 1-6 1"/>',
+ notes:'<path d="M6 3h9l4 4v14H6z"/><path d="M9 12h7M9 16h5"/>',
+ set:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/>'};
+const NAV=[['today','Today','today'],['academics','Academics','acad'],['brain','Brain','brain'],['notes','Notes','notes'],['settings','More','set']];
+$('#nav').innerHTML=NAV.map(([h,l,i])=>`<a href="#/${h}" data-n="${h}"><svg viewBox="0 0 24 24">${ico[i]}</svg><span>${l}</span></a>`).join('');
+
+let S={}; // transient session state
+const msg=(el,t,k='')=>{el.className='msg '+k;el.textContent=t};
+const day=()=>dayKey();
+
+async function route(){
+  const [,r='today',a,b]=location.hash.split('/');
+  document.querySelectorAll('#nav a').forEach(x=>x.toggleAttribute('aria-current',x.dataset.n===r)||x.removeAttribute('aria-current'));
+  document.querySelectorAll('#nav a').forEach(x=>{if(x.dataset.n===r)x.setAttribute('aria-current','page')});
+  const V={today,academics,subject,chapter,review,quiz,brain,notes,settings};
+  app.innerHTML='<div class="view">'+await (V[r]||today)(decodeURIComponent(a||''),b)+'</div>';
+  scrollTo(0,0);
+}
+addEventListener('hashchange',route);
+
+/* ---------- Today ---------- */
+async function dailyFact(){
+  const facts=(await all('facts')).sort((x,y)=>x.order-y.order);
+  let f=facts.find(x=>x.shown_on===day());
+  if(!f){f=facts.find(x=>x.state==='new')||facts.sort((x,y)=>(x.shown_on||'').localeCompare(y.shown_on||''))[0];if(f){f.shown_on=day();if(f.state==='new')f.state='seen';await put('facts',f)}}
+  return f;
+}
+async function today(){
+  const f=await dailyFact(), cards=await all("cards");
+  const dueN=cards.filter(c=>(c.seen>0)&&isDue(c)).length, fresh=cards.filter(c=>!c.seen).length, known=cards.filter(isKnown).length;
+  const h=new Date().getHours(), greet=h<5?'Late night':h<12?'Good morning':h<18?'Good afternoon':'Good evening';
+  return `<p class="eyebrow">${new Date().toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'})}</p><h1>${greet}</h1><p class="lede">One fact, then your cards.</p>
+  <section class="card hero"><p class="eyebrow">Brain fact of the day</p>
+  ${f?`<p class="fact">${esc(f.text)}</p>${f.source?`<span class="src">${esc(f.source)}</span>`:''}
+   <div id="rc">${f.recall?`<div class="recall"><b>Recall:</b> <span id="rq">${esc(f.recall)}</span></div>`:''}</div>
+   <div class="row" style="margin-top:16px"><a class="btn pri" href="#/brain" style="text-decoration:none">All facts</a></div>`
+  :`<p class="fact">No facts yet.</p><p class="src">Import a Brain deck in More.</p>`}</section>
+  <div class="stats"><div class="stat"><b>${dueN}</b><span>Due</span></div><div class="stat"><b>${fresh}</b><span>New</span></div><div class="stat"><b>${known}</b><span>Known</span></div></div>
+  <div class="row"><a class="btn pri" href="#/review/all" style="text-decoration:none">${dueN+fresh?`Review ${Math.min(dueN+fresh,20)} cards`:'Nothing due'}</a></div>`;
+}
+
+/* ---------- Academics ---------- */
+async function academics(){
+  const subs=await all('subjects'), cards=await all('cards'), chs=await all('chapters'), books=await all('books');
+  if(!subs.length) return `<p class="eyebrow">Academics</p><h1>Subjects</h1>${empty('No subjects yet. Import a deck in More and your subjects appear here.')}`;
+  const rows=subs.sort((a,b)=>a.name.localeCompare(b.name)).map(s=>{
+    const bk=books.filter(b=>b.subjectId===s.id).map(b=>b.id), cs=chs.filter(c=>bk.includes(c.bookId)).map(c=>c.id), n=cards.filter(c=>cs.includes(c.chapterId)).length;
+    return `<a class="item" href="#/subject/${encodeURIComponent(s.id)}" style="--c:${s.colour};text-decoration:none;color:inherit"><i class="dot"></i><span class="t"><b>${esc(s.name)}</b><small>${cs.length} chapter${cs.length===1?"":"s"} · ${n} card${n===1?"":"s"}</small></span><span class="chev">›</span></a>`}).join('');
+  return `<p class="eyebrow">Academics</p><h1>Subjects</h1><p class="lede">Pick a subject, then a chapter.</p><div class="list">${rows}</div>`;
+}
+async function subject(id){
+  const s=await get('subjects',id); if(!s) return empty('Subject not found');
+  const books=(await all('books')).filter(b=>b.subjectId===id), chs=await all('chapters'), cards=await all('cards');
+  const blocks=books.map(b=>`<h2>${esc(b.title)}</h2><div class="list">${chs.filter(c=>c.bookId===b.id).sort((x,y)=>(x.order-y.order)||x.title.localeCompare(y.title,undefined,{numeric:true})).map(c=>{
+    const cc=cards.filter(x=>x.chapterId===c.id), dn=cc.filter(x=>x.seen&&isDue(x)||!x.seen).length;
+    return `<a class="item" href="#/chapter/${encodeURIComponent(c.id)}" style="--c:${s.colour};text-decoration:none;color:inherit"><i class="dot"></i><span class="t"><b>${esc(c.title)}</b><small>${cc.length} cards${dn?` · ${dn} to do`:''}</small></span><span class="chev">›</span></a>`}).join('')}</div>`).join('');
+  return `<a class="back" href="#/academics">‹ Subjects</a><h1>${esc(s.name)}</h1>${blocks||empty('No chapters yet.')}`;
+}
+async function chapter(id,tab='cards'){
+  const c=await get('chapters',id); if(!c) return empty('Chapter not found');
+  const b=await get('books',c.bookId), s=await get('subjects',b.subjectId);
+  const cards=(await all('cards')).filter(x=>x.chapterId===id), qs=(await all('questions')).filter(x=>x.chapterId===id), ns=(await all('notes')).filter(x=>x.parentId===id);
+  const T=(k,l)=>`<button role="tab" aria-selected="${tab===k}" onclick="location.hash='#/chapter/${encodeURIComponent(id)}/${k}'">${l}</button>`;
+  let body='';
+  if(tab==='cards') body=cards.length?`<div class="card"><p class="eyebrow">${cards.length} cards · ${cards.filter(x=>isDue(x)||!x.seen).length} to do</p><div class="row"><a class="btn pri" href="#/review/${encodeURIComponent(id)}" style="text-decoration:none">Study this chapter</a></div></div>`+cards.map(x=>`<div class="note"><b>${esc(x.front)}</b><br>${esc(x.back)}</div>`).join(''):empty('No cards in this chapter.');
+  if(tab==='quiz') body=qs.length?`<div class="card"><p class="eyebrow">${qs.length} questions</p><div class="row"><a class="btn pri" href="#/quiz/${encodeURIComponent(id)}/all" style="text-decoration:none">Start quiz</a><a class="btn" href="#/quiz/${encodeURIComponent(id)}/weak" style="text-decoration:none">Weak ones only</a></div></div>`:empty('No questions in this chapter.');
+  if(tab==='notes') body=notesBlock(id,ns);
+  return `<a class="back" href="#/subject/${encodeURIComponent(s.id)}">‹ ${esc(s.name)}</a><p class="eyebrow">${esc(b.title)}</p><h1>${esc(c.title)}</h1><div class="tabs" role="tablist">${T('cards','Cards')}${T('quiz','Quiz')}${T('notes','Notes')}</div>${body}`;
+}
+const notesBlock=(pid,ns)=>`<div class="card"><textarea id="nt" rows="3" placeholder="Write a note…"></textarea><div class="row" style="margin-top:10px"><button class="btn pri" data-act="addnote" data-p="${esc(pid)}">Save note</button></div></div>`+
+  (ns.length?ns.sort((a,b)=>(b.updated||0)-(a.updated||0)).map(n=>`<div class="note">${esc(n.text)}<small>${n.auto?'From deck':new Date(n.updated).toLocaleDateString('en-GB')} ${n.auto?'':`· <a href="#" data-act="delnote" data-id="${esc(n.id)}" style="color:var(--dim)">delete</a>`}</small></div>`).join(''):empty('No notes yet.'));
+
+/* ---------- Review (flashcards) ---------- */
+async function review(scope){
+  const cards=await all('cards'), chs=scope==='all'?null:scope;
+  let pool=cards.filter(c=>(!chs||c.chapterId===chs)&&(!c.seen||isDue(c)));
+  pool.sort((a,b)=>(a.seen?0:1)-(b.seen?0:1)||a.due-b.due); pool=pool.slice(0,20);
+  S.rev={pool,i:0,right:0,flipped:false,scope};
+  return renderCard();
+}
+function renderCard(){
+  const r=S.rev; if(!r.pool.length) return `<a class="back" href="#/today">‹ Today</a>${empty('Nothing due. Come back tomorrow.')}`;
+  if(r.i>=r.pool.length) return `<p class="eyebrow">Done</p><h1>${r.right} of ${r.pool.length}</h1><p class="lede">Cards you missed come back tomorrow.</p><div class="row"><a class="btn pri" href="#/today" style="text-decoration:none">Back to Today</a></div>`;
+  const c=r.pool[r.i];
+  return `<a class="back" href="#/today">‹ Today</a><div class="prog"><i style="width:${r.i/r.pool.length*100}%"></i></div>
+  <div class="flip"><div class="card face ${r.flipped?'back':''}" data-act="flip" tabindex="0" role="button" aria-label="Flip card"><div><small>${r.flipped?'Answer':'Question'} · ${r.i+1}/${r.pool.length}</small>${esc(r.flipped?c.back:c.front)}</div></div></div>
+  ${r.flipped?`<div class="row" style="justify-content:center"><button class="btn bad" data-act="grade" data-k="0">Again</button><button class="btn good" data-act="grade" data-k="1">Got it</button></div>`:`<div class="row" style="justify-content:center"><button class="btn pri" data-act="flip">Show answer</button></div>`}`;
+}
+
+/* ---------- Quiz ---------- */
+async function quiz(ch,mode='all'){
+  let qs=(await all('questions')).filter(q=>q.chapterId===ch);
+  if(mode==='weak'){const at=await all('attempts'),last={};at.sort((a,b)=>a.updated-b.updated).forEach(a=>last[a.questionId]=a.correct);qs=qs.filter(q=>last[q.id]===false)}
+  S.qz={qs,i:0,score:0,max:0,got:false,ch};
+  return renderQ();
+}
+function renderQ(){
+  const z=S.qz;
+  if(!z.qs.length) return `<a class="back" href="#/chapter/${encodeURIComponent(z.ch)}/quiz">‹ Chapter</a>${empty('No questions to show. Nothing weak yet.')}`;
+  if(z.i>=z.qs.length) return `<p class="eyebrow">Quiz done</p><div class="score">${z.score}<span style="color:var(--dim)"> / ${z.max}</span></div><p class="lede">Questions you missed are saved under “Weak ones only”.</p><div class="row"><a class="btn pri" href="#/chapter/${encodeURIComponent(z.ch)}/quiz" style="text-decoration:none">Back to chapter</a></div>`;
+  const q=z.qs[z.i];
+  const opts=q.type==='mcq'?q.options.map((o,k)=>`<button class="opt ${z.got?(o===q.answer?'right':(z.pick===o?'wrong':'')):''}" ${z.got?'disabled':''} data-act="pick" data-o="${esc(o)}">${esc(o)}</button>`).join(''):
+    (z.got?`<div class="expl"><b style="color:var(--ink)">Answer:</b> ${esc(q.answer)}</div><div class="row"><button class="btn bad" data-act="selfmark" data-k="0">I missed it</button><button class="btn good" data-act="selfmark" data-k="1">I got it</button></div>`:`<button class="btn pri" data-act="reveal">Show answer</button>`);
+  return `<a class="back" href="#/chapter/${encodeURIComponent(z.ch)}/quiz">‹ Chapter</a><div class="prog"><i style="width:${z.i/z.qs.length*100}%"></i></div><p class="eyebrow">Question ${z.i+1}/${z.qs.length} · [${q.marks}]</p><p class="q">${esc(q.prompt)}</p>${opts}
+  ${z.got&&q.explanation?`<div class="expl">${esc(q.explanation)}</div>`:''}${z.got&&q.type==='mcq'?`<div class="row"><button class="btn pri" data-act="nextq">Next</button></div>`:''}`;
+}
+async function answerQ(ok){
+  const z=S.qz,q=z.qs[z.i];z.max+=q.marks;if(ok)z.score+=q.marks;
+  await put('attempts',{id:q.id+'@'+Date.now(),questionId:q.id,correct:!!ok});
+}
+
+/* ---------- Brain ---------- */
+async function brain(){
+  const fs=(await all('facts')).sort((a,b)=>a.order-b.order), seen=fs.filter(f=>f.shown_on);
+  return `<p class="eyebrow">Brain</p><h1>Facts</h1><p class="lede">${seen.length} seen · ${fs.length-seen.length} still to come.</p>`+
+   (seen.length?seen.sort((a,b)=>b.shown_on.localeCompare(a.shown_on)).map(f=>`<div class="card"><p class="eyebrow">${esc(f.shown_on)}</p><p class="fact" style="font-size:1.1rem;margin:0 0 8px">${esc(f.text)}</p>${f.recall?`<div class="recall"><b>Recall:</b> ${esc(f.recall)}</div>`:''}${f.source?`<p class="src" style="margin:8px 0 0">${esc(f.source)}</p>`:''}</div>`).join(''):empty('No facts yet. Import a Brain deck in More.'));
+}
+
+/* ---------- Notes ---------- */
+async function notes(){
+  const ns=(await all('notes')).filter(n=>n.parentId==='inbox');
+  return `<p class="eyebrow">Notes</p><h1>Quick notes</h1>${notesBlock('inbox',ns)}`;
+}
+
+/* ---------- Settings ---------- */
+async function settings(){
+  const c=getCfg()||{};
+  return `<p class="eyebrow">More</p><h1>Settings</h1>
+  <section class="card"><h2 style="margin-top:0">Add a deck</h2><p class="lede">Choose a deck file Claude made for you, or paste its JSON.</p>
+   <input type="file" id="df" accept=".json,application/json" multiple><textarea id="dt" rows="4" placeholder='or paste deck JSON here' style="margin-top:10px"></textarea>
+   <div class="row" style="margin-top:10px"><button class="btn pri" data-act="imp">Import</button></div><div id="im" class="msg"></div></section>
+  <section class="card"><h2 style="margin-top:0">Sync phone and laptop</h2><p class="lede">Your private Google Sheet. The link and token stay on this device only.</p>
+   <input type="url" id="su" placeholder="Apps Script web app URL" value="${esc(c.url||'')}"><input type="password" id="st" placeholder="Token" value="${esc(c.token||'')}" style="margin-top:8px">
+   <div class="row" style="margin-top:10px"><button class="btn" data-act="savesync">Save</button><button class="btn pri" data-act="sync">Sync now</button></div><div id="sm" class="msg"></div></section>
+  <section class="card"><h2 style="margin-top:0">Backup</h2><div class="row"><button class="btn" data-act="export">Download backup</button><label class="btn" style="cursor:pointer">Restore backup<input type="file" id="bf" accept=".json" hidden></label><button class="btn bad" data-act="wipe">Erase this device</button></div><div id="bm" class="msg"></div></section>`;
+}
+
+const empty=t=>`<div class="empty">${esc(t)}</div>`;
+async function readFiles(files){const o=[];for(const f of files)o.push(JSON.parse(await f.text()));return o}
+
+/* ---------- events ---------- */
+document.addEventListener('click',async e=>{
+  const t=e.target.closest('[data-act]'); if(!t) return;
+  const a=t.dataset.act;
+  if(a==='flip'){S.rev.flipped=!S.rev.flipped;draw(renderCard())}
+  else if(a==='grade'){const r=S.rev,c=r.pool[r.i],k=t.dataset.k==='1';if(k)r.right++;await put('cards',grade(c,k));r.i++;r.flipped=false;draw(renderCard())}
+  else if(a==='pick'){const z=S.qz,q=z.qs[z.i];z.got=true;z.pick=t.dataset.o;await answerQ(z.pick===q.answer);draw(renderQ())}
+  else if(a==='reveal'){S.qz.got=true;draw(renderQ())}
+  else if(a==='selfmark'){await answerQ(t.dataset.k==='1');S.qz.i++;S.qz.got=false;draw(renderQ())}
+  else if(a==='nextq'){S.qz.i++;S.qz.got=false;S.qz.pick=null;draw(renderQ())}
+  else if(a==='addnote'){const v=$('#nt').value.trim();if(!v)return;await put('notes',{id:'n-'+Date.now(),parentId:t.dataset.p,text:v});route()}
+  else if(a==='delnote'){e.preventDefault();await del('notes',t.dataset.id);route()}
+  else if(a==='imp'){const m=$('#im');try{
+      const objs=[...await readFiles($('#df').files)];if($('#dt').value.trim())objs.push(JSON.parse($('#dt').value));
+      if(!objs.length)return msg(m,'Choose a file or paste a deck first.','err');
+      const tot={cards:0,questions:0,notes:0,facts:0,fresh:0};
+      for(const d of objs){const r=await importDeck(d);for(const k in tot)tot[k]+=r[k]}
+      msg(m,`Imported ${tot.cards} cards, ${tot.questions} questions, ${tot.notes} notes, ${tot.facts} facts (${tot.fresh} new records).`,'ok');
+    }catch(x){msg(m,'Could not import:\n'+x.message,'err')}}
+  else if(a==='savesync'){const u=$('#su').value.trim(),k=$('#st').value.trim();setCfg(u&&k?{url:u,token:k}:null);msg($('#sm'),u&&k?'Saved on this device.':'Sync turned off.','ok')}
+  else if(a==='sync'){const m=$('#sm');msg(m,'Syncing…');const r=await syncNow();msg(m,r.msg,r.ok?'ok':'err')}
+  else if(a==='export'){const b=new Blob([JSON.stringify(await dump())],{type:'application/json'}),l=document.createElement('a');l.href=URL.createObjectURL(b);l.download=`pocket-backup-${day()}.json`;l.click()}
+  else if(a==='wipe'){if(confirm('Erase everything on this device? (Your sheet is not touched.)')){await wipe();msg($('#bm'),'Erased.','ok')}}
+});
+document.addEventListener('change',async e=>{if(e.target.id==='bf'){try{const n=await merge(JSON.parse(await e.target.files[0].text()));msg($('#bm'),`Restored ${n} records.`,'ok')}catch(x){msg($('#bm'),'Not a valid backup.','err')}}});
+document.addEventListener('keydown',e=>{
+  if(S.rev&&location.hash.startsWith('#/review')&&S.rev.i<S.rev.pool.length){
+    if(e.key===' '||e.key==='Enter'){if(e.target.tagName!=='BUTTON'){e.preventDefault();if(!S.rev.flipped){S.rev.flipped=true;draw(renderCard())}}}
+    else if(S.rev.flipped&&(e.key==='1'||e.key==='2'))document.querySelector(`[data-act=grade][data-k="${e.key==='2'?1:0}"]`)?.click();
+  }});
+const draw=h=>{app.firstElementChild.innerHTML=h};
+
+if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('sw.js').catch(()=>{});
+route();
+// background sync when configured
+if(getCfg())syncNow().then(()=>{if(['','#/today'].includes(location.hash))route()});

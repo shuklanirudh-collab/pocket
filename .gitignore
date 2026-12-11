@@ -1,0 +1,4 @@
+decks/
+*.deck.json
+sync-config.json
+node_modules/
