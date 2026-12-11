@@ -1,7 +1,7 @@
 import {all,get,put,del,dump,merge,wipe} from './db.js';
 import {importDeck,validate} from './deck.js';
 import {grade,isDue,isKnown,dayKey} from './srs.js';
-import {getCfg,setCfg,syncNow} from './sync.js';
+import {getCfg,setCfg,syncNow,pageImage} from './sync.js';
 
 const $=s=>document.querySelector(s), app=$('#app');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -21,7 +21,7 @@ async function route(){
   const [,r='today',a,b]=location.hash.split('/');
   document.querySelectorAll('#nav a').forEach(x=>x.toggleAttribute('aria-current',x.dataset.n===r)||x.removeAttribute('aria-current'));
   document.querySelectorAll('#nav a').forEach(x=>{if(x.dataset.n===r)x.setAttribute('aria-current','page')});
-  const V={today,academics,subject,chapter,review,quiz,brain,notes,settings};
+  const V={today,academics,subject,chapter,review,quiz,brain,notes,settings,doc};
   app.innerHTML='<div class="view">'+await (V[r]||today)(decodeURIComponent(a||''),b)+'</div>';
   scrollTo(0,0);
 }
@@ -64,7 +64,9 @@ async function subject(id){
   const blocks=books.map(b=>`<h2>${esc(b.title)}</h2><div class="list">${chs.filter(c=>c.bookId===b.id).sort((x,y)=>(x.order-y.order)||x.title.localeCompare(y.title,undefined,{numeric:true})).map(c=>{
     const cc=cards.filter(x=>x.chapterId===c.id), dn=cc.filter(x=>x.seen&&isDue(x)||!x.seen).length;
     return `<a class="item" href="#/chapter/${encodeURIComponent(c.id)}" style="--c:${s.colour};text-decoration:none;color:inherit"><i class="dot"></i><span class="t"><b>${esc(c.title)}</b><small>${cc.length} cards${dn?` · ${dn} to do`:''}</small></span><span class="chev">›</span></a>`}).join('')}</div>`).join('');
-  return `<a class="back" href="#/academics">‹ Subjects</a><h1>${esc(s.name)}</h1>${blocks||empty('No chapters yet.')}`;
+  const docs=(await all('docs')).filter(d=>d.subjectId===id).sort((a,b)=>a.title.localeCompare(b.title,undefined,{numeric:true}));
+  const lib=docs.length?['notes','paper'].map(k=>{const ds=docs.filter(d=>d.kind===k);return ds.length?`<h2>${k==='notes'?'Library: notes':'Library: past papers'}</h2><div class="list">${ds.map(d=>`<a class="item" href="#/doc/${encodeURIComponent(d.id)}" style="--c:${s.colour};text-decoration:none;color:inherit"><i class="dot"></i><span class="t"><b>${esc(d.title)}</b><small>${d.pages.length} pages${d.ms?.length?` · mark scheme ${d.ms.length}`:''}</small></span><span class="chev">›</span></a>`).join('')}</div>`:''}).join(''):'';
+  return `<a class="back" href="#/academics">‹ Subjects</a><h1>${esc(s.name)}</h1>${blocks}${lib}${!blocks&&!lib?empty('Nothing here yet.'):''}`;
 }
 async function chapter(id,tab='cards'){
   const c=await get('chapters',id); if(!c) return empty('Chapter not found');
@@ -79,6 +81,25 @@ async function chapter(id,tab='cards'){
 }
 const notesBlock=(pid,ns)=>`<div class="card"><textarea id="nt" rows="3" placeholder="Write a note…"></textarea><div class="row" style="margin-top:10px"><button class="btn pri" data-act="addnote" data-p="${esc(pid)}">Save note</button></div></div>`+
   (ns.length?ns.sort((a,b)=>(b.updated||0)-(a.updated||0)).map(n=>`<div class="note">${esc(n.text)}<small>${n.auto?'From deck':new Date(n.updated).toLocaleDateString('en-GB')} ${n.auto?'':`· <a href="#" data-act="delnote" data-id="${esc(n.id)}" style="color:var(--dim)">delete</a>`}</small></div>`).join(''):empty('No notes yet.'));
+
+/* ---------- Library viewer ---------- */
+async function doc(id,tab='q'){
+  const d=await get('docs',id); if(!d) return empty('Document not found');
+  const keys=tab==='ms'&&d.ms?.length?d.ms:d.pages;
+  S.lazy=keys;
+  const T=(k,l)=>`<button role="tab" aria-selected="${tab===k}" onclick="location.hash='#/doc/${encodeURIComponent(id)}/${k}'">${l}</button>`;
+  setTimeout(lazyLoad,0);
+  return `<a class="back" href="#/subject/${encodeURIComponent(d.subjectId)}">‹ Back</a><h1 style="font-size:1.6rem">${esc(d.title)}</h1>
+  ${d.ms?.length?`<div class="tabs" role="tablist">${T('q',d.kind==='paper'?'Question paper':'Notes')}${T('ms','Mark scheme')}</div>`:''}
+  ${keys.map((k,i)=>`<div class="pg" data-k="${esc(k)}"><span>Page ${i+1}</span></div>`).join('')}
+  <p class="src">${esc(d.source||'')}${d.license?' · '+esc(d.license):''}. Private copy for personal study.</p>`;
+}
+function lazyLoad(){
+  const io=new IntersectionObserver(es=>es.forEach(async e=>{if(!e.isIntersecting)return;io.unobserve(e.target);
+    const u=await pageImage(e.target.dataset.k);
+    e.target.innerHTML=u?`<img alt="" src="${u}">`:'<span>Could not load this page (offline?)</span>'}),{rootMargin:'600px'});
+  document.querySelectorAll('.pg').forEach(x=>io.observe(x));
+}
 
 /* ---------- Review (flashcards) ---------- */
 async function review(scope){

@@ -19,3 +19,11 @@ export async function syncNow(){
   const sent=await call('put_all',{data:JSON.stringify(await dump())});
   return sent?{ok:true,msg:`Synced. ${merged} updated from the sheet.`}:{ok:false,msg:'Pulled, but could not push'};
 }
+
+// Library page images: fetched on demand from the private sheet, then cached on the device.
+import {getBlob,putBlob} from './db.js';
+export async function pageImage(key){
+  const hit=await getBlob(key); if(hit) return hit.data;
+  const r=await call('lib_get',{key}); if(!r||!r.data) return null;
+  const url='data:image/jpeg;base64,'+r.data; await putBlob(key,url); return url;
+}
