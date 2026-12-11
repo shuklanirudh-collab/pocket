@@ -50,7 +50,8 @@ async function today(){
 
 /* ---------- Academics ---------- */
 async function academics(){
-  const subs=await all('subjects'), cards=await all('cards'), chs=await all('chapters'), books=await all('books');
+  const cats=await all('categories'),acad=new Set(cats.filter(c=>c.kind==='academics').map(c=>c.id));
+  const subs=(await all('subjects')).filter(x=>acad.has(x.categoryId)), cards=await all('cards'), chs=await all('chapters'), books=await all('books');
   if(!subs.length) return `<p class="eyebrow">Academics</p><h1>Subjects</h1>${empty('No subjects yet. Import a deck in More and your subjects appear here.')}`;
   const rows=subs.sort((a,b)=>a.name.localeCompare(b.name)).map(s=>{
     const bk=books.filter(b=>b.subjectId===s.id).map(b=>b.id), cs=chs.filter(c=>bk.includes(c.bookId)).map(c=>c.id), n=cards.filter(c=>cs.includes(c.chapterId)).length;
@@ -121,7 +122,9 @@ async function answerQ(ok){
 /* ---------- Brain ---------- */
 async function brain(){
   const fs=(await all('facts')).sort((a,b)=>a.order-b.order), seen=fs.filter(f=>f.shown_on);
-  return `<p class="eyebrow">Brain</p><h1>Facts</h1><p class="lede">${seen.length} seen · ${fs.length-seen.length} still to come.</p>`+
+  const cats=await all('categories'),bc=new Set(cats.filter(c=>c.kind==='brain').map(c=>c.id)),subs=(await all('subjects')).filter(x=>bc.has(x.categoryId));
+  const course=subs.length?`<h2>Courses</h2><div class="list">`+subs.map(x=>`<a class="item" href="#/subject/${encodeURIComponent(x.id)}" style="--c:${x.colour};text-decoration:none;color:inherit"><i class="dot"></i><span class="t"><b>${esc(x.name)}</b><small>Notes by chapter</small></span><span class="chev">›</span></a>`).join('')+`</div><h2>Facts</h2>`:'';
+  return `<p class="eyebrow">Brain</p><h1>Brain</h1>${course}<p class="lede">${seen.length} facts seen · ${fs.length-seen.length} still to come.</p>`+
    (seen.length?seen.sort((a,b)=>b.shown_on.localeCompare(a.shown_on)).map(f=>`<div class="card"><p class="eyebrow">${esc(f.shown_on)}</p><p class="fact" style="font-size:1.1rem;margin:0 0 8px">${esc(f.text)}</p>${f.recall?`<div class="recall"><b>Recall:</b> ${esc(f.recall)}</div>`:''}${f.source?`<p class="src" style="margin:8px 0 0">${esc(f.source)}</p>`:''}</div>`).join(''):empty('No facts yet. Import a Brain deck in More.'));
 }
 
