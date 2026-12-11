@@ -21,7 +21,7 @@ async function route(){
   const [,r='today',a,b]=location.hash.split('/');
   document.querySelectorAll('#nav a').forEach(x=>x.toggleAttribute('aria-current',x.dataset.n===r)||x.removeAttribute('aria-current'));
   document.querySelectorAll('#nav a').forEach(x=>{if(x.dataset.n===r)x.setAttribute('aria-current','page')});
-  const V={today,academics,subject,chapter,review,quiz,brain,notes,settings,doc};
+  const V={today,academics,subject,chapter,review,quiz,brain,notes,settings,doc,mistake};
   app.innerHTML='<div class="view">'+await (V[r]||today)(decodeURIComponent(a||''),b)+'</div>';
   scrollTo(0,0);
 }
@@ -45,7 +45,7 @@ async function today(){
    <div class="row" style="margin-top:16px"><a class="btn pri" href="#/brain" style="text-decoration:none">All facts</a></div>`
   :`<p class="fact">No facts yet.</p><p class="src">Import a Brain deck in More.</p>`}</section>
   <div class="stats"><div class="stat"><b>${dueN}</b><span>Due</span></div><div class="stat"><b>${fresh}</b><span>New</span></div><div class="stat"><b>${known}</b><span>Known</span></div></div>
-  <div class="row"><a class="btn pri" href="#/review/all" style="text-decoration:none">${dueN+fresh?`Review ${Math.min(dueN+fresh,20)} cards`:'Nothing due'}</a></div>`;
+  <div class="row"><a class="btn pri" href="#/review/all" style="text-decoration:none">${dueN+fresh?`Review ${Math.min(dueN+fresh,20)} cards`:'Nothing due'}</a><a class="btn" href="#/mistake" style="text-decoration:none">Add a mistake</a></div>`;
 }
 
 /* ---------- Academics ---------- */
@@ -140,6 +140,18 @@ async function answerQ(ok){
   await put('attempts',{id:q.id+'@'+Date.now(),questionId:q.id,correct:!!ok});
 }
 
+/* ---------- Add a mistake: becomes a review card (Again tomorrow, then 3, 7, 14, 30 days) ---------- */
+async function mistake(){
+  const subs=(await all('subjects')).map(x=>x.name).sort();
+  return `<a class="back" href="#/today">‹ Today</a><p class="eyebrow">Mistakes</p><h1>Add a mistake</h1><p class="lede">It becomes a card that comes back tomorrow, then later.</p>
+  <section class="card"><input type="text" id="ms" list="msl" placeholder="Subject (e.g. Chemistry)"><datalist id="msl">${subs.map(n=>`<option value="${esc(n)}">`).join('')}</datalist>
+  <input type="text" id="mt" placeholder="Topic (e.g. Group VII halogens)" style="margin-top:8px">
+  <textarea id="mq" rows="2" placeholder="What I got wrong or forgot (becomes the question)" style="margin-top:8px"></textarea>
+  <textarea id="ma" rows="3" placeholder="The right answer" style="margin-top:8px"></textarea>
+  <textarea id="mw" rows="2" placeholder="Why it happened (optional: forgot, misread, mixed up...)" style="margin-top:8px"></textarea>
+  <div class="row" style="margin-top:10px"><button class="btn pri" data-act="addmistake">Save mistake</button></div><div id="mm" class="msg"></div></section>`;
+}
+
 /* ---------- Brain ---------- */
 async function brain(){
   const fs=(await all('facts')).sort((a,b)=>a.order-b.order), seen=fs.filter(f=>f.shown_on);
@@ -182,6 +194,10 @@ document.addEventListener('click',async e=>{
   else if(a==='selfmark'){await answerQ(t.dataset.k==='1');S.qz.i++;S.qz.got=false;draw(renderQ())}
   else if(a==='nextq'){S.qz.i++;S.qz.got=false;S.qz.pick=null;draw(renderQ())}
   else if(a==='addnote'){const v=$('#nt').value.trim();if(!v)return;await put('notes',{id:'n-'+Date.now(),parentId:t.dataset.p,text:v});route()}
+  else if(a==='addmistake'){const m=$('#mm'),g=i=>$(i).value.trim(),sub=g('#ms'),top=g('#mt'),q=g('#mq'),an=g('#ma'),w=g('#mw');
+    if(!sub||!top||!q||!an)return msg(m,'Fill subject, topic, what went wrong and the right answer.','err');
+    try{await importDeck({subject:sub,book:'My mistakes',chapter:top,cards:[{id:'m'+Date.now(),front:q,back:an+(w?'\n\nWhy: '+w:''),tags:['mistake']}]});
+      ['#mq','#ma','#mw'].forEach(i=>$(i).value='');msg(m,'Saved. It comes back tomorrow.','ok')}catch(x){msg(m,'Could not save: '+x.message,'err')}}
   else if(a==='delnote'){e.preventDefault();await del('notes',t.dataset.id);route()}
   else if(a==='imp'){const m=$('#im');try{
       const objs=[...await readFiles($('#df').files)];if($('#dt').value.trim())objs.push(JSON.parse($('#dt').value));
