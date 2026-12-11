@@ -182,6 +182,8 @@ document.addEventListener('keydown',e=>{
   }});
 const draw=h=>{app.firstElementChild.innerHTML=h};
 
+// one-time setup link: #cfg=<base64 json {url,token}>. Fragment never reaches the server; it is removed after saving.
+{const m=location.hash.match(/^#cfg=(.+)$/);if(m){try{const c=JSON.parse(atob(m[1].replace(/-/g,'+').replace(/_/g,'/')));if(c.url&&c.token)setCfg({url:c.url,token:c.token})}catch{}history.replaceState(null,'',location.pathname+'#/today')}}
 if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 route();
 // background sync when configured
