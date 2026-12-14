@@ -14,6 +14,7 @@ const NAV=[['today','Today','today'],['academics','Academics','acad'],['brain','
 $('#nav').innerHTML=NAV.map(([h,l,i])=>`<a href="#/${h}" data-n="${h}"><svg viewBox="0 0 24 24">${ico[i]}</svg><span>${l}</span></a>`).join('');
 
 let S={}; // transient session state
+const fmt=t=>esc(t).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/`([^`]+)`/g,'<code>$1</code>').replace(/(https?:\/\/[^\s)\]<]+)/g,'<a href="$1" target="_blank" rel="noopener">$1</a>').replace(/\n/g,'<br>');
 const msg=(el,t,k='')=>{el.className='msg '+k;el.textContent=t};
 const day=()=>dayKey();
 
@@ -35,7 +36,7 @@ async function dailyFact(){
   return f;
 }
 async function today(){
-  const f=await dailyFact(), cards=await all("cards");
+  const f=await dailyFact(), cards=await all("cards"), cnext=await courseNext();
   const dueN=cards.filter(c=>(c.seen>0)&&isDue(c)).length, fresh=cards.filter(c=>!c.seen).length, known=cards.filter(isKnown).length;
   const h=new Date().getHours(), greet=h<5?'Late night':h<12?'Good morning':h<18?'Good afternoon':'Good evening';
   return `<p class="eyebrow">${new Date().toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'})}</p><h1>${greet}</h1><p class="lede">One fact, then your cards.</p>
@@ -44,6 +45,7 @@ async function today(){
    <div id="rc">${f.recall?`<div class="recall"><b>Recall:</b> <span id="rq">${esc(f.recall)}</span></div>`:''}</div>
    <div class="row" style="margin-top:16px"><a class="btn pri" href="#/brain" style="text-decoration:none">All facts</a></div>`
   :`<p class="fact">No facts yet.</p><p class="src">Import a Brain deck in More.</p>`}</section>
+  ${cnext.length?`<section class="card"><p class="eyebrow">Courses · do whenever you want</p><div class="list">${cnext.map(x=>`<a class="item" href="#/chapter/${encodeURIComponent(x.c.id)}" style="--c:${x.s.colour};text-decoration:none;color:inherit"><i class="dot"></i><span class="t"><b>${esc(x.s.name)}</b><small>${esc(x.c.title.replace(/\s*\(about[^)]*\)\s*$/,''))} · ${x.done}/${x.n} done</small></span><span class="chev">›</span></a>`).join('')}</div></section>`:''}
   <div class="stats"><div class="stat"><b>${dueN}</b><span>Due</span></div><div class="stat"><b>${fresh}</b><span>New</span></div><div class="stat"><b>${known}</b><span>Known</span></div></div>
   <div class="row"><a class="btn pri" href="#/review/all" style="text-decoration:none">${dueN+fresh?`Review ${Math.min(dueN+fresh,20)} cards`:'Nothing due'}</a><a class="btn" href="#/mistake" style="text-decoration:none">Add a mistake</a></div>`;
 }
@@ -61,9 +63,10 @@ async function academics(){
 async function subject(id){
   const s=await get('subjects',id); if(!s) return empty('Subject not found');
   const books=(await all('books')).filter(b=>b.subjectId===id), chs=await all('chapters'), cards=await all('cards');
+  const mo=b=>Math.min(999,...chs.filter(c=>c.bookId===b.id).map(c=>c.order??0));books.sort((x,y)=>mo(x)-mo(y));
   const blocks=books.map(b=>`<h2>${esc(b.title)}</h2><div class="list">${chs.filter(c=>c.bookId===b.id).sort((x,y)=>(x.order-y.order)||x.title.localeCompare(y.title,undefined,{numeric:true})).map(c=>{
     const cc=cards.filter(x=>x.chapterId===c.id), dn=cc.filter(x=>x.seen&&isDue(x)||!x.seen).length;
-    return `<a class="item" href="#/chapter/${encodeURIComponent(c.id)}" style="--c:${s.colour};text-decoration:none;color:inherit"><i class="dot"></i><span class="t"><b>${esc(c.title)}</b><small>${cc.length} cards${dn?` · ${dn} to do`:''}</small></span><span class="chev">›</span></a>`}).join('')}</div>`).join('');
+    return `<a class="item" href="#/chapter/${encodeURIComponent(c.id)}" style="--c:${s.colour};text-decoration:none;color:inherit"><i class="dot"></i><span class="t"><b>${c.done_on?'✓ ':''}${esc(c.title.replace(/\s*\(about[^)]*\)\s*$/,''))}</b><small>${(b.source||'').startsWith('Skill-Courses')?(c.done_on?'Done '+esc(c.done_on):c.start?'Start here':'Not done yet'):`${cc.length} cards${dn?` · ${dn} to do`:''}`}</small></span><span class="chev">›</span></a>`}).join('')}</div>`).join('');
   const docs=(await all('docs')).filter(d=>d.subjectId===id).sort((a,b)=>a.title.localeCompare(b.title,undefined,{numeric:true}));
   const lib=docs.length?['notes','paper'].map(k=>{const ds=docs.filter(d=>d.kind===k);return ds.length?`<h2>${k==='notes'?'Library: notes':'Library: past papers'}</h2><div class="list">${ds.map(d=>`<a class="item" href="#/doc/${encodeURIComponent(d.id)}" style="--c:${s.colour};text-decoration:none;color:inherit"><i class="dot"></i><span class="t"><b>${esc(d.title)}</b><small>${d.pages.length} pages${d.ms?.length?` · mark scheme ${d.ms.length}`:''}</small></span><span class="chev">›</span></a>`).join('')}</div>`:''}).join(''):'';
   return `<a class="back" href="#/academics">‹ Subjects</a><h1>${esc(s.name)}</h1>${blocks}${lib}${!blocks&&!lib?empty('Nothing here yet.'):''}`;
@@ -72,27 +75,45 @@ async function chapter(id,tab){
   const c=await get('chapters',id); if(!c) return empty('Chapter not found');
   const b=await get('books',c.bookId), s=await get('subjects',b.subjectId);
   const cards=(await all('cards')).filter(x=>x.chapterId===id), qs=(await all('questions')).filter(x=>x.chapterId===id), ns=(await all('notes')).filter(x=>x.parentId===id);
-  const syl=ns.filter(n=>n.kind==='obj'||n.kind==='key'), plain=ns.filter(n=>!n.kind);
-  tab=tab||(syl.length?'read':'cards');
+  const syl=ns.filter(n=>n.kind==='obj'||n.kind==='key'), plain=ns.filter(n=>!n.kind), course=(b.source||'').startsWith('Skill-Courses');
+  tab=tab||(course?'learn':syl.length?'read':'cards');
   const T=(k,l)=>`<button role="tab" aria-selected="${tab===k}" onclick="location.hash='#/chapter/${encodeURIComponent(id)}/${k}'">${l}</button>`;
   let body='';
   if(tab==='read') body=await readBlock(id,c,s,syl,qs);
-  if(tab==='cards') body=cards.length?`<div class="card"><p class="eyebrow">${cards.length} cards · ${cards.filter(x=>isDue(x)||!x.seen).length} to do</p><div class="row"><a class="btn pri" href="#/review/${encodeURIComponent(id)}" style="text-decoration:none">Study this chapter</a></div></div>`+cards.map(x=>`<div class="note"><b>${esc(x.front)}</b><br>${esc(x.back)}</div>`).join(''):empty('No cards in this chapter.');
+  if(tab==='cards') body=cards.length?`<div class="card"><p class="eyebrow">${cards.length} cards · ${cards.filter(x=>isDue(x)||!x.seen).length} to do</p><div class="row"><a class="btn pri" href="#/review/${encodeURIComponent(id)}" style="text-decoration:none">Study this chapter</a></div></div>`+cards.map(x=>`<div class="note qa"><b>${esc(x.front)}</b><span>${esc(x.back)}</span></div>`).join(''):empty('No cards in this chapter.');
   if(tab==='quiz') body=qs.length?`<div class="card"><p class="eyebrow">${qs.length} questions</p><div class="row"><a class="btn pri" href="#/quiz/${encodeURIComponent(id)}/all" style="text-decoration:none">Start quiz</a><a class="btn" href="#/quiz/${encodeURIComponent(id)}/weak" style="text-decoration:none">Weak ones only</a></div></div>`:empty('No questions in this chapter.');
-  if(tab==='notes') body=notesBlock(id,plain);
-  return `<a class="back" href="#/subject/${encodeURIComponent(s.id)}">‹ ${esc(s.name)}</a><p class="eyebrow">${esc(b.title)}</p><h1>${esc(c.title)}</h1><div class="tabs" role="tablist">${syl.length?T('read','Read'):''}${T('cards','Cards')}${T('quiz','Quiz')}${T('notes','Notes')}</div>${body}`;
+  if(tab==='learn') body=learnBlock(c,plain);
+  if(tab==='notes') body=notesBlock(id,course?plain.filter(n=>!n.auto):plain);
+  return `<a class="back" href="#/subject/${encodeURIComponent(s.id)}">‹ ${esc(s.name)}</a><p class="eyebrow">${esc(b.title)}</p><h1>${esc(c.title)}</h1><div class="tabs" role="tablist">${course?T('learn','Learn')+T('notes','My notes'):`${syl.length?T('read','Read'):''}${T('cards','Cards')}${T('quiz','Quiz')}${T('notes','Notes')}`}</div>${body}`;
 }
-const tierTag=t=>t?`<span class="tier ${t==='Supplement'?'supp':''}">${esc(t)}</span>`:'';
+const noteNo=n=>parseInt(String(n.id).replace(/^.*-t/,''))||0;
+const learnBlock=(c,ns)=>{const ds=ns.filter(n=>n.auto).sort((a,b)=>noteNo(a)-noteNo(b));
+  return `<div class="row" style="margin:6px 0 14px"><button class="btn ${c.done_on?'':'pri'}" data-act="unitdone" data-id="${esc(c.id)}">${c.done_on?'Done on '+esc(c.done_on)+' (tap to undo)':'Mark this unit done'}</button></div>`+
+  (ds.length?ds.map(n=>`<div class="note">${fmt(n.text)}</div>`).join(''):empty('This unit has no text yet.'))+
+  `<div class="row" style="margin:14px 0"><button class="btn ${c.done_on?'':'pri'}" data-act="unitdone" data-id="${esc(c.id)}">${c.done_on?'Done (tap to undo)':'Mark this unit done'}</button></div>`};
+async function courseNext(){
+  const cid=(await all('categories')).filter(c=>c.name==='Courses').map(c=>c.id); if(!cid.length) return [];
+  const subs=(await all('subjects')).filter(s=>cid.includes(s.categoryId)),books=await all('books'),chs=await all('chapters');
+  return subs.sort((a,b)=>a.name.localeCompare(b.name)).map(s=>{const bk=books.filter(b=>b.subjectId===s.id).map(b=>b.id),cs=chs.filter(c=>bk.includes(c.bookId)).sort((x,y)=>x.order-y.order);
+    const st=cs.find(c=>c.start)?.order??0,nx=cs.find(c=>!c.done_on&&c.order>=st)||cs.find(c=>!c.done_on);
+    return nx?{s,c:nx,done:cs.filter(c=>c.done_on).length,n:cs.length}:null}).filter(Boolean);
+}
 const words=t=>new Set(String(t).toLowerCase().replace(/^\d+\s*/,'').split(/[^a-z]+/).filter(w=>w.length>3));
+const ticks=()=>{try{return JSON.parse(localStorage.getItem('pocket-ticks')||'{}')}catch{return{}}};
+const cmdWord=t=>{const m=String(t).match(/^(\S+)([\s\S]*)$/);return m?`<b>${esc(m[1])}</b>${esc(m[2])}`:esc(t)};
+const points=t=>String(t).replace(/([.!?])\s+(?=[A-Z0-9])/g,(m,p,o,all)=>/\b(e\.g|i\.e|vs|approx|Fig|No)\.$/.test(all.slice(0,o+1))?m:p+'\u0001').split('\u0001').map(x=>x.trim()).filter(Boolean);
+const obRow=(n,tk)=>`<label class="ob"><input type="checkbox" data-tick="${esc(n.id)}" ${tk[n.id]?'checked':''}><span class="bx" aria-hidden="true"></span><span class="tx">${cmdWord(n.text)}</span></label>`;
 async function readBlock(id,c,s,syl,qs){
-  const objs=syl.filter(n=>n.kind==='obj'), subs=[...new Set(objs.map(n=>n.sub))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
-  const nC=objs.filter(n=>n.tier==='Core').length, nS=objs.filter(n=>n.tier==='Supplement').length;
+  const objs=syl.filter(n=>n.kind==='obj'), subs=[...new Set(objs.map(n=>n.sub))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true})), tk=ticks();
+  const nC=objs.filter(n=>n.tier==='Core').length, nS=objs.filter(n=>n.tier==='Supplement').length, got=objs.filter(n=>tk[n.id]).length;
   const cw=words(c.title), lib=(await all('docs')).filter(d=>d.subjectId===s.id&&d.kind==='notes'&&(()=>{const w=words(d.title.replace(/\(PMT notes\)/,''));if(!w.size||!cw.size)return false;let k=0;w.forEach(x=>{if(cw.has(x))k++});return k/Math.min(w.size,cw.size)>=0.6})());
-  const go=qs.length?`<div class="row" style="margin:14px 0"><a class="btn pri" href="#/quiz/${encodeURIComponent(id)}/all" style="text-decoration:none">Done reading: quiz me (${qs.length} questions, ${qs.reduce((a,q)=>a+(q.marks||1),0)} marks)</a></div>`:`<p class="src">Questions for this chapter are not added yet.</p>`;
-  return `<p class="lede">Read your textbook chapter, then use this page to check you know every point. Based on the Cambridge syllabus guide (${nC} Core${nS?`, ${nS} Supplement`:''} points).</p>${go}`+
-   (lib.length?`<h2>Notes in your library</h2><div class="list">${lib.map(d=>`<a class="item" href="#/doc/${encodeURIComponent(d.id)}" style="--c:${s.colour};text-decoration:none;color:inherit"><i class="dot"></i><span class="t"><b>${esc(d.title)}</b><small>${d.pages.length} pages</small></span><span class="chev">›</span></a>`).join('')}</div>`:'')+
-   subs.map(sb=>{const key=syl.filter(n=>n.kind==='key'&&n.sub===sb).sort((a,b)=>a.order-b.order), ob=objs.filter(n=>n.sub===sb).sort((a,b)=>a.order-b.order);
-     return `<h2>${esc(sb)}</h2>${key.map(n=>`<div class="note key">${esc(n.text)}</div>`).join('')}${ob.map(n=>`<div class="note obj">${tierTag(n.tier)}${esc(n.text)}</div>`).join('')}`}).join('')+go;
+  const go=qs.length?`<div class="row" style="margin:18px 0"><a class="btn pri" href="#/quiz/${encodeURIComponent(id)}/all" style="text-decoration:none">Quiz me: ${qs.length} questions, ${qs.reduce((a,q)=>a+(q.marks||1),0)} marks</a></div>`:`<p class="src">Questions for this chapter are not added yet.</p>`;
+  return `<div class="readhead"><p class="lede">Read your textbook chapter first. Then tick each point you could explain without looking. Points come from the Cambridge syllabus guide.</p><p class="tally"><b id="tkn">${got}</b> of ${objs.length} ticked${nS?` · ${nC} Core, ${nS} Supplement`:''}</p><div class="prog"><i id="tkb" style="width:${objs.length?got/objs.length*100:0}%"></i></div></div>${go}`+
+   (lib.length?`<h2>Your library notes</h2><div class="list">${lib.map(d=>`<a class="item" href="#/doc/${encodeURIComponent(d.id)}" style="--c:${s.colour};text-decoration:none;color:inherit"><i class="dot"></i><span class="t"><b>${esc(d.title)}</b><small>${d.pages.length} pages</small></span><span class="chev">›</span></a>`).join('')}</div>`:'')+
+   subs.map(sb=>{const key=syl.filter(n=>n.kind==='key'&&n.sub===sb).sort((a,b)=>a.order-b.order), ob=objs.filter(n=>n.sub===sb).sort((a,b)=>a.order-b.order), m=sb.match(/^([\d.]+)\s+(.*)$/), core=ob.filter(n=>n.tier!=='Supplement'), sup=ob.filter(n=>n.tier==='Supplement');
+     return `<section class="sub"><h2 class="subh">${m?`<span class="num">${esc(m[1])}</span>${esc(m[2])}`:esc(sb)}</h2>`+
+       (key.length?`<div class="sum"><p class="lab">In short</p><ul class="pts">${key.flatMap(n=>points(n.text)).map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>`:'')+
+       `<div class="chk">${core.length?`${sup.length?'<p class="lab">Core</p>':'<p class="lab">You should be able to</p>'}${core.map(n=>obRow(n,tk)).join('')}`:''}${sup.length?`<p class="lab supp">Supplement (extended only)</p>${sup.map(n=>obRow(n,tk)).join('')}`:''}</div></section>`}).join('')+go;
 }
 const notesBlock=(pid,ns)=>`<div class="card"><textarea id="nt" rows="3" placeholder="Write a note…"></textarea><div class="row" style="margin-top:10px"><button class="btn pri" data-act="addnote" data-p="${esc(pid)}">Save note</button></div></div>`+
   (ns.length?ns.sort((a,b)=>(b.updated||0)-(a.updated||0)).map(n=>`<div class="note">${esc(n.text)}<small>${n.auto?'From deck':new Date(n.updated).toLocaleDateString('en-GB')} ${n.auto?'':`· <a href="#" data-act="delnote" data-id="${esc(n.id)}" style="color:var(--dim)">delete</a>`}</small></div>`).join(''):empty('No notes yet.'));
@@ -200,6 +221,8 @@ const empty=t=>`<div class="empty">${esc(t)}</div>`;
 async function readFiles(files){const o=[];for(const f of files){const j=JSON.parse(await f.text());Array.isArray(j)?o.push(...j):o.push(j)}return o}
 
 /* ---------- events ---------- */
+document.addEventListener('change',e=>{const t=e.target.closest?.('[data-tick]');if(!t)return;const k=ticks();if(t.checked)k[t.dataset.tick]=1;else delete k[t.dataset.tick];localStorage.setItem('pocket-ticks',JSON.stringify(k));
+  const all_=[...document.querySelectorAll('[data-tick]')],n=all_.filter(x=>x.checked).length;const a=document.getElementById('tkn'),b=document.getElementById('tkb');if(a)a.textContent=n;if(b)b.style.width=(all_.length?n/all_.length*100:0)+'%'});
 document.addEventListener('click',async e=>{
   const t=e.target.closest('[data-act]'); if(!t) return;
   const a=t.dataset.act;
@@ -209,6 +232,7 @@ document.addEventListener('click',async e=>{
   else if(a==='reveal'){S.qz.got=true;draw(renderQ())}
   else if(a==='selfmark'){await answerQ(t.dataset.k==='1');S.qz.i++;S.qz.got=false;draw(renderQ())}
   else if(a==='nextq'){S.qz.i++;S.qz.got=false;S.qz.pick=null;draw(renderQ())}
+  else if(a==='unitdone'){const c=await get('chapters',t.dataset.id);if(c){c.done_on=c.done_on?null:day();await put('chapters',c);route()}}
   else if(a==='addnote'){const v=$('#nt').value.trim();if(!v)return;await put('notes',{id:'n-'+Date.now(),parentId:t.dataset.p,text:v});route()}
   else if(a==='addmistake'){const m=$('#mm'),g=i=>$(i).value.trim(),sub=g('#ms'),top=g('#mt'),q=g('#mq'),an=g('#ma'),w=g('#mw');
     if(!sub||!top||!q||!an)return msg(m,'Fill subject, topic, what went wrong and the right answer.','err');
