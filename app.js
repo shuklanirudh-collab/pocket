@@ -68,16 +68,31 @@ async function subject(id){
   const lib=docs.length?['notes','paper'].map(k=>{const ds=docs.filter(d=>d.kind===k);return ds.length?`<h2>${k==='notes'?'Library: notes':'Library: past papers'}</h2><div class="list">${ds.map(d=>`<a class="item" href="#/doc/${encodeURIComponent(d.id)}" style="--c:${s.colour};text-decoration:none;color:inherit"><i class="dot"></i><span class="t"><b>${esc(d.title)}</b><small>${d.pages.length} pages${d.ms?.length?` · mark scheme ${d.ms.length}`:''}</small></span><span class="chev">›</span></a>`).join('')}</div>`:''}).join(''):'';
   return `<a class="back" href="#/academics">‹ Subjects</a><h1>${esc(s.name)}</h1>${blocks}${lib}${!blocks&&!lib?empty('Nothing here yet.'):''}`;
 }
-async function chapter(id,tab='cards'){
+async function chapter(id,tab){
   const c=await get('chapters',id); if(!c) return empty('Chapter not found');
   const b=await get('books',c.bookId), s=await get('subjects',b.subjectId);
   const cards=(await all('cards')).filter(x=>x.chapterId===id), qs=(await all('questions')).filter(x=>x.chapterId===id), ns=(await all('notes')).filter(x=>x.parentId===id);
+  const syl=ns.filter(n=>n.kind==='obj'||n.kind==='key'), plain=ns.filter(n=>!n.kind);
+  tab=tab||(syl.length?'read':'cards');
   const T=(k,l)=>`<button role="tab" aria-selected="${tab===k}" onclick="location.hash='#/chapter/${encodeURIComponent(id)}/${k}'">${l}</button>`;
   let body='';
+  if(tab==='read') body=await readBlock(id,c,s,syl,qs);
   if(tab==='cards') body=cards.length?`<div class="card"><p class="eyebrow">${cards.length} cards · ${cards.filter(x=>isDue(x)||!x.seen).length} to do</p><div class="row"><a class="btn pri" href="#/review/${encodeURIComponent(id)}" style="text-decoration:none">Study this chapter</a></div></div>`+cards.map(x=>`<div class="note"><b>${esc(x.front)}</b><br>${esc(x.back)}</div>`).join(''):empty('No cards in this chapter.');
   if(tab==='quiz') body=qs.length?`<div class="card"><p class="eyebrow">${qs.length} questions</p><div class="row"><a class="btn pri" href="#/quiz/${encodeURIComponent(id)}/all" style="text-decoration:none">Start quiz</a><a class="btn" href="#/quiz/${encodeURIComponent(id)}/weak" style="text-decoration:none">Weak ones only</a></div></div>`:empty('No questions in this chapter.');
-  if(tab==='notes') body=notesBlock(id,ns);
-  return `<a class="back" href="#/subject/${encodeURIComponent(s.id)}">‹ ${esc(s.name)}</a><p class="eyebrow">${esc(b.title)}</p><h1>${esc(c.title)}</h1><div class="tabs" role="tablist">${T('cards','Cards')}${T('quiz','Quiz')}${T('notes','Notes')}</div>${body}`;
+  if(tab==='notes') body=notesBlock(id,plain);
+  return `<a class="back" href="#/subject/${encodeURIComponent(s.id)}">‹ ${esc(s.name)}</a><p class="eyebrow">${esc(b.title)}</p><h1>${esc(c.title)}</h1><div class="tabs" role="tablist">${syl.length?T('read','Read'):''}${T('cards','Cards')}${T('quiz','Quiz')}${T('notes','Notes')}</div>${body}`;
+}
+const tierTag=t=>t?`<span class="tier ${t==='Supplement'?'supp':''}">${esc(t)}</span>`:'';
+const words=t=>new Set(String(t).toLowerCase().replace(/^\d+\s*/,'').split(/[^a-z]+/).filter(w=>w.length>3));
+async function readBlock(id,c,s,syl,qs){
+  const objs=syl.filter(n=>n.kind==='obj'), subs=[...new Set(objs.map(n=>n.sub))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
+  const nC=objs.filter(n=>n.tier==='Core').length, nS=objs.filter(n=>n.tier==='Supplement').length;
+  const cw=words(c.title), lib=(await all('docs')).filter(d=>d.subjectId===s.id&&d.kind==='notes'&&(()=>{const w=words(d.title.replace(/\(PMT notes\)/,''));if(!w.size||!cw.size)return false;let k=0;w.forEach(x=>{if(cw.has(x))k++});return k/Math.min(w.size,cw.size)>=0.6})());
+  const go=qs.length?`<div class="row" style="margin:14px 0"><a class="btn pri" href="#/quiz/${encodeURIComponent(id)}/all" style="text-decoration:none">Done reading: quiz me (${qs.length} questions, ${qs.reduce((a,q)=>a+(q.marks||1),0)} marks)</a></div>`:`<p class="src">Questions for this chapter are not added yet.</p>`;
+  return `<p class="lede">Read your textbook chapter, then use this page to check you know every point. Based on the Cambridge syllabus guide (${nC} Core${nS?`, ${nS} Supplement`:''} points).</p>${go}`+
+   (lib.length?`<h2>Notes in your library</h2><div class="list">${lib.map(d=>`<a class="item" href="#/doc/${encodeURIComponent(d.id)}" style="--c:${s.colour};text-decoration:none;color:inherit"><i class="dot"></i><span class="t"><b>${esc(d.title)}</b><small>${d.pages.length} pages</small></span><span class="chev">›</span></a>`).join('')}</div>`:'')+
+   subs.map(sb=>{const key=syl.filter(n=>n.kind==='key'&&n.sub===sb).sort((a,b)=>a.order-b.order), ob=objs.filter(n=>n.sub===sb).sort((a,b)=>a.order-b.order);
+     return `<h2>${esc(sb)}</h2>${key.map(n=>`<div class="note key">${esc(n.text)}</div>`).join('')}${ob.map(n=>`<div class="note obj">${tierTag(n.tier)}${esc(n.text)}</div>`).join('')}`}).join('')+go;
 }
 const notesBlock=(pid,ns)=>`<div class="card"><textarea id="nt" rows="3" placeholder="Write a note…"></textarea><div class="row" style="margin-top:10px"><button class="btn pri" data-act="addnote" data-p="${esc(pid)}">Save note</button></div></div>`+
   (ns.length?ns.sort((a,b)=>(b.updated||0)-(a.updated||0)).map(n=>`<div class="note">${esc(n.text)}<small>${n.auto?'From deck':new Date(n.updated).toLocaleDateString('en-GB')} ${n.auto?'':`· <a href="#" data-act="delnote" data-id="${esc(n.id)}" style="color:var(--dim)">delete</a>`}</small></div>`).join(''):empty('No notes yet.'));
@@ -128,16 +143,17 @@ async function quiz(ch,mode='all'){
 function renderQ(){
   const z=S.qz;
   if(!z.qs.length) return `<a class="back" href="#/chapter/${encodeURIComponent(z.ch)}/quiz">‹ Chapter</a>${empty('No questions to show. Nothing weak yet.')}`;
-  if(z.i>=z.qs.length) return `<p class="eyebrow">Quiz done</p><div class="score">${z.score}<span style="color:var(--dim)"> / ${z.max}</span></div><p class="lede">Questions you missed are saved under “Weak ones only”.</p><div class="row"><a class="btn pri" href="#/chapter/${encodeURIComponent(z.ch)}/quiz" style="text-decoration:none">Back to chapter</a></div>`;
+  if(z.i>=z.qs.length) return `<p class="eyebrow">Quiz done</p><div class="score">${z.score}<span style="color:var(--dim)"> / ${z.max}</span></div><p class="lede">Questions you missed are saved under “Weak ones only” and come back tomorrow as review cards.</p><div class="row"><a class="btn pri" href="#/chapter/${encodeURIComponent(z.ch)}/quiz" style="text-decoration:none">Back to chapter</a></div>`;
   const q=z.qs[z.i];
   const opts=q.type==='mcq'?q.options.map((o,k)=>`<button class="opt ${z.got?(o===q.answer?'right':(z.pick===o?'wrong':'')):''}" ${z.got?'disabled':''} data-act="pick" data-o="${esc(o)}">${esc(o)}</button>`).join(''):
     (z.got?`<div class="expl"><b style="color:var(--ink)">Answer:</b> ${esc(q.answer)}</div><div class="row"><button class="btn bad" data-act="selfmark" data-k="0">I missed it</button><button class="btn good" data-act="selfmark" data-k="1">I got it</button></div>`:`<button class="btn pri" data-act="reveal">Show answer</button>`);
-  return `<a class="back" href="#/chapter/${encodeURIComponent(z.ch)}/quiz">‹ Chapter</a><div class="prog"><i style="width:${z.i/z.qs.length*100}%"></i></div><p class="eyebrow">Question ${z.i+1}/${z.qs.length} · [${q.marks}]</p><p class="q">${esc(q.prompt)}</p>${opts}
+  return `<a class="back" href="#/chapter/${encodeURIComponent(z.ch)}/quiz">‹ Chapter</a><div class="prog"><i style="width:${z.i/z.qs.length*100}%"></i></div><p class="eyebrow">Question ${z.i+1}/${z.qs.length} · [${q.marks}]${q.tier?' · '+esc(q.tier):''}${z.i===0?` · ${z.qs.length} questions, ${z.qs.reduce((a,x)=>a+x.marks,0)} marks in total`:''}</p><p class="q">${esc(q.prompt)}</p>${opts}
   ${z.got&&q.explanation?`<div class="expl">${esc(q.explanation)}</div>`:''}${z.got&&q.type==='mcq'?`<div class="row"><button class="btn pri" data-act="nextq">Next</button></div>`:''}`;
 }
 async function answerQ(ok){
   const z=S.qz,q=z.qs[z.i];z.max+=q.marks;if(ok)z.score+=q.marks;
   await put('attempts',{id:q.id+'@'+Date.now(),questionId:q.id,correct:!!ok});
+  if(!ok){const cid=q.id+'-card';if(!await get('cards',cid))await put('cards',grade({id:cid,chapterId:z.ch,front:q.prompt,back:q.answer+(q.explanation?'\n\n'+q.explanation:''),tags:['missed in quiz'],due:0,streak:0,lapses:0,seen:0},false))}
 }
 
 /* ---------- Add a mistake: becomes a review card (Again tomorrow, then 3, 7, 14, 30 days) ---------- */
@@ -181,7 +197,7 @@ async function settings(){
 }
 
 const empty=t=>`<div class="empty">${esc(t)}</div>`;
-async function readFiles(files){const o=[];for(const f of files)o.push(JSON.parse(await f.text()));return o}
+async function readFiles(files){const o=[];for(const f of files){const j=JSON.parse(await f.text());Array.isArray(j)?o.push(...j):o.push(j)}return o}
 
 /* ---------- events ---------- */
 document.addEventListener('click',async e=>{
@@ -200,7 +216,7 @@ document.addEventListener('click',async e=>{
       ['#mq','#ma','#mw'].forEach(i=>$(i).value='');msg(m,'Saved. It comes back tomorrow.','ok')}catch(x){msg(m,'Could not save: '+x.message,'err')}}
   else if(a==='delnote'){e.preventDefault();await del('notes',t.dataset.id);route()}
   else if(a==='imp'){const m=$('#im');try{
-      const objs=[...await readFiles($('#df').files)];if($('#dt').value.trim())objs.push(JSON.parse($('#dt').value));
+      const objs=[...await readFiles($('#df').files)];if($('#dt').value.trim()){const j=JSON.parse($('#dt').value);Array.isArray(j)?objs.push(...j):objs.push(j)}
       if(!objs.length)return msg(m,'Choose a file or paste a deck first.','err');
       const tot={cards:0,questions:0,notes:0,facts:0,fresh:0};
       for(const d of objs){const r=await importDeck(d);for(const k in tot)tot[k]+=r[k]}

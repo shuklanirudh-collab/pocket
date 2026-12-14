@@ -40,7 +40,7 @@ export async function importDeck(d){
   await keep('chapters',{id:chId,bookId,title:d.chapter,order:d.order??0});
   let i=0;
   for(const c of d.cards||[]){i++;await keep('cards',{id:`${chId}-c${c.id||i}`,chapterId:chId,front:c.front,back:c.back,tags:c.tags||[],due:0,streak:0,lapses:0,seen:0});out.cards++}
-  i=0;for(const q of d.questions||[]){i++;await keep('questions',{id:`${chId}-q${q.id||i}`,chapterId:chId,type:q.type||'short',prompt:q.prompt,options:q.options||[],answer:q.answer,explanation:q.explanation||'',marks:q.marks||1});out.questions++}
-  i=0;for(const n of d.notes||[]){i++;await keep('notes',{id:`${chId}-n${i}`,parentId:chId,text:typeof n==='string'?n:n.text,auto:true});out.notes++}
+  i=0;for(const q of d.questions||[]){i++;await keep('questions',{id:`${chId}-q${q.id||i}`,chapterId:chId,type:q.type||'short',prompt:q.prompt,options:q.options||[],answer:q.answer,explanation:q.explanation||'',marks:q.marks||1,tier:q.tier||'',obj:q.obj||''});out.questions++}
+  i=0;for(const n of d.notes||[]){i++;const o=typeof n==='string'?{text:n}:n;await keep('notes',{...o,id:o.id?`${chId}-${o.id}`:`${chId}-n${i}`,parentId:chId,auto:true});out.notes++}
   return out;
 }
