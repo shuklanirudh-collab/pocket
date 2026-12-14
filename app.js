@@ -103,7 +103,9 @@ const words=t=>new Set(String(t).toLowerCase().replace(/^\d+\s*/,'').split(/[^a-
 const ticks=()=>{try{return JSON.parse(localStorage.getItem('pocket-ticks')||'{}')}catch{return{}}};
 const cmdWord=t=>{const m=String(t).match(/^(\S+)([\s\S]*)$/);return m?`<b>${esc(m[1])}</b>${esc(m[2])}`:esc(t)};
 const points=t=>String(t).replace(/([.!?])\s+(?=[A-Z0-9])/g,(m,p,o,all)=>/\b(e\.g|i\.e|vs|approx|Fig|No)\.$/.test(all.slice(0,o+1))?m:p+'\u0001').split('\u0001').map(x=>x.trim()).filter(Boolean);
-const inl=t=>esc(t).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>');
+const SUBS='₀₁₂₃₄₅₆₇₈₉₊₋ₐₑₙₓᵣₚ', SUBN='0123456789+-aenxrp', SUPS='⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻ⁿᵇⁱ', SUPN='0123456789+-nbi';
+const scripts=t=>t.replace(new RegExp('['+SUBS+']+','g'),m=>'<sub>'+[...m].map(c=>SUBN[SUBS.indexOf(c)]).join('')+'</sub>').replace(new RegExp('['+SUPS+']+','g'),m=>'<sup>'+[...m].map(c=>SUPN[SUPS.indexOf(c)]).join('')+'</sup>');
+const inl=t=>scripts(esc(t).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>'));
 const rich=t=>{const L=String(t).includes('\n')?String(t).split('\n'):points(t).map(x=>'- '+x);let h='',open=false;const cl=()=>{if(open){h+='</ul>';open=false}};
   for(const l of L){if(l.startsWith('## ')){cl();h+=`<h3 class="rh">${inl(l.slice(3))}</h3>`}else if(l.startsWith('- ')){if(!open){h+='<ul class="pts">';open=true}h+=`<li>${inl(l.slice(2))}</li>`}else if(l.trim()){cl();h+=`<p class="rp">${inl(l)}</p>`}}cl();return h};
 const obText=t=>{const p=String(t).split(/\s*\(([a-z])\)\s+/);if(p.length<4)return cmdWord(t);let h=cmdWord(p[0].replace(/:\s*$/,'')),l='';for(let i=1;i<p.length;i+=2)l+=`<li>${esc(p[i+1].replace(/[;,]\s*(and|or)?\s*$/,''))}</li>`;return h+`<ul class="parts">${l}</ul>`};
