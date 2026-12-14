@@ -14,7 +14,7 @@ const NAV=[['today','Today','today'],['courses','Courses','acad'],['brain','Brai
 $('#nav').innerHTML=NAV.map(([h,l,i])=>`<a href="#/${h}" data-n="${h}"><svg viewBox="0 0 24 24">${ico[i]}</svg><span>${l}</span></a>`).join('');
 
 let S={}; // transient session state
-const fmt=t=>esc(t).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/`([^`]+)`/g,'<code>$1</code>').replace(/(https?:\/\/[^\s)\]<]+)/g,'<a href="$1" target="_blank" rel="noopener">$1</a>').replace(/\n/g,'<br>');
+const fmt=t=>{const bl=[];let r=esc(t).replace(/```(?:\w+)?\n([\s\S]*?)```/g,(m,c)=>{bl.push(c.replace(/\n$/,''));return '\u0002'+(bl.length-1)+'\u0002'});r=r.replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/`([^`]+)`/g,'<code>$1</code>').replace(/(https?:\/\/[^\s)\]<]+)/g,'<a href="$1" target="_blank" rel="noopener">$1</a>').replace(/\n/g,'<br>');return r.replace(/\u0002(\d+)\u0002/g,(m,k)=>'<pre class="cb"><code>'+bl[k]+'</code></pre>')};
 const msg=(el,t,k='')=>{el.className='msg '+k;el.textContent=t};
 const day=()=>dayKey();
 
