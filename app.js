@@ -53,10 +53,11 @@ async function today(){
 /* ---------- Courses ---------- */
 async function courses(){
   const cid=(await all('categories')).filter(c=>c.name==='Courses').map(c=>c.id);
-  const subs=(await all('subjects')).filter(x=>cid.includes(x.categoryId)).sort((a,b)=>a.name.localeCompare(b.name)), books=await all('books'), chs=await all('chapters');
+  const showAll=localStorage.getItem('pocket-all-courses')==='1', MAINC=['Neurology','Python','Computational neuroscience'];
+  const subs=(await all('subjects')).filter(x=>cid.includes(x.categoryId)&&(showAll||MAINC.includes(x.name))).sort((a,b)=>MAINC.indexOf(a.name)-MAINC.indexOf(b.name)||a.name.localeCompare(b.name)), books=await all('books'), chs=await all('chapters');
   const cards=subs.map(s=>{const bk=books.filter(b=>b.subjectId===s.id).map(b=>b.id),cs=chs.filter(c=>bk.includes(c.bookId)),dn=cs.filter(c=>c.done_on).length,nx=cs.filter(c=>!c.done_on).sort((a,b)=>(a.order-b.order))[0];
     return `<a class="item course" href="#/subject/${encodeURIComponent(s.id)}" style="--c:${s.colour};text-decoration:none;color:inherit"><i class="dot"></i><span class="t"><b>${esc(s.name)}</b><small>${dn} of ${cs.length} units done</small><span class="prog thin"><i style="width:${cs.length?dn/cs.length*100:0}%"></i></span></span><span class="chev">›</span></a>`}).join('');
-  return `<p class="eyebrow">Skill stack</p><h1>Courses</h1><p class="lede">Pick a course, then a unit. Each unit is a short lesson with a quiz at the end.</p><div class="list">${cards||empty('No courses synced yet. Press Sync now in More.')}</div>`;
+  return `<p class="eyebrow">Skill stack</p><h1>Courses</h1><p class="lede">Pick a course, then a unit. Each unit is a short lesson with a quiz at the end.</p><div class="list">${cards||empty('No courses synced yet. Press Sync now in More.')}</div><p class="src" style="margin-top:18px"><a href="#" data-act="togcourses" style="color:var(--dim)">${showAll?'Show only my three main courses':'Show other courses'}</a></p>`;
 }
 /* ---------- Academics (hidden from the menu; still opens by link) ---------- */
 async function academics(){
@@ -103,21 +104,35 @@ const items=b=>b.split(/\n(?=•|\d+\.\s)/).map(x=>x.replace(/^•\s*|^\d+\.\s*/
 const code=t=>fmt(t).replace(/<br>/g,'<br>');
 const heads=t=>{const m=String(t).match(/^\*\*([^*]+?):?\*\*:?\s*([\s\S]*)$/);return m?[m[1].replace(/:$/,''),m[2]]:['',String(t)]};
 const linkLine=t=>{const m=String(t).match(/^([\s\S]*?)\s*(https?:\/\/[^\s)\]]+)\s*(\[[^\]]*\])?\s*$/);if(!m)return `<li>${fmt(t)}</li>`;const ok=m[3]?`<span class="chk-tag">${esc(m[3].slice(1,-1))}</span>`:'';return `<li class="res"><a class="reslink" href="${esc(m[2])}" target="_blank" rel="noopener">${esc(m[1].replace(/[:\-–\s]+$/,'')||'Open')}<span aria-hidden="true"> ↗</span></a>${ok}</li>`};
-const quizItems=b=>items(b).map(x=>{const m=x.match(/^(?:([A-Za-z][A-Za-z \-]*?):\s*)?([\s\S]*?)\s*\[([\s\S]*)\]\s*$/);return m?{kind:m[1]||'',q:m[2],a:m[3]}:{kind:'',q:x,a:''}});
+const quizItems=ps=>ps.flatMap(x=>/\n(•|\d+\.\s)/.test(x)?items(x):[x.replace(/^\d+\.\s*/,'')]).map(x=>{const m=x.match(/^(?:([A-Za-z][A-Za-z \-]*?):\s*)?([\s\S]*?)\s*\[([\s\S]*)\]\s*$/);return m?{kind:m[1]||'',q:m[2],a:m[3]}:{kind:'',q:x,a:''}});
+const secKey=k=>k.toLowerCase().replace(/:$/,'').split(' (')[0].trim();
+const headOf=t=>{const m=String(t).match(/^\*\*([^*]+?):?\*\*:?\s*([\s\S]*)$/);if(m)return[m[1].replace(/:$/,''),m[2]];const c=String(t).match(/^([^:\n]{3,70}):\s+([\s\S]+)$/);if(c)return[c[1].replace(/\s*\([^)]*\)\s*/g,' ').trim(),c[2]];const w=String(t).split(/\s+/);return[w.slice(0,5).join(' ')+'…',t]};
+function sections(ns){const out=[];let cur=null;
+  for(const n of ns){const t=String(n.text).trim(),m=t.match(/^\*\*([^*]+?):?\*\*:?\s*([\s\S]*)$/);
+    if(m&&/^(goal|pre-check|teach plan|resources|extra resources|practice|extra exercises|quiz|terms for the word bank|misconception|worked example)\b/i.test(m[1])&&!/^(misconception|worked example)/i.test(m[1])){cur={k:secKey(m[1]),parts:[]};out.push(cur);if(m[2].trim())cur.parts.push(...items(m[2].trim()))}
+    else if(/^exam-style:/i.test(t)){let q=out.find(x=>x.k==='quiz');if(!q){q={k:'quiz',parts:[]};out.push(q)}q.parts.push(t)}
+    else if(cur)cur.parts.push(t);else{cur={k:'',parts:[t]};out.push(cur)}}
+  const M={};out.forEach(x=>{(M[x.k]=M[x.k]||[]).push(...x.parts)});return M}
 const lessonBlock=(c,ns)=>{
-  const ds=ns.filter(n=>n.auto).sort((a,b)=>noteNo(a)-noteNo(b)), S2={};ds.forEach(n=>{const [k,v]=lab(n.text);S2[k.split(' (')[0]]=(S2[k.split(' (')[0]]||[]).concat(v)});
+  const ds=ns.filter(n=>n.auto).sort((a,b)=>noteNo(a)-noteNo(b)), S2=sections(ds);
   const m=mins(c.title), done=!!c.done_on; let sc=0; const sn=()=>++sc;
-  const hd=`<div class="lhead"><span class="chip">${m?esc(m)+' min':'Unit'}</span>${done?`<span class="chip ok">Done ${esc(c.done_on)}</span>`:''}</div>`;
-  const goal=S2.goal?`<div class="goal"><p class="lab">Goal</p><p>${fmt(S2.goal[0])}</p></div>`:'';
+  const hd=`<div class="lhead">${m?`<span class="chip">${esc(m)} min</span>`:''}${done?`<span class="chip ok">Done ${esc(c.done_on)}</span>`:''}</div>`;
+  const known=S2.goal||S2['teach plan']||S2.quiz;
+  if(!known) return hd+(S2['']||[]).map(x=>`<div class="practice">${fmt(x)}</div>`).join('')+(ds.length?'':empty('This unit has no text yet.'))+doneBtn(c,done);
+  const goal=S2.goal?`<div class="goal"><p class="lab">Goal</p><p>${fmt(S2.goal.join(' '))}</p></div>`:'';
   const pre=S2['pre-check']?`<section class="step"><h2><span class="sn">${sn()}</span>Try first</h2><p class="hint">Answer these from memory before you read. Wrong guesses are fine: they make the reading stick.</p><ol class="pre">${S2['pre-check'].flatMap(v=>v.split(/\s*\(\d+\)\s*/).filter(Boolean)).map(x=>`<li>${fmt(x)}</li>`).join('')}</ol></section>`:'';
-  const teach=S2['teach plan']?`<section class="step"><h2><span class="sn">${sn()}</span>Learn it</h2><p class="hint">Tap a heading to open it. Read one at a time.</p>${items(S2['teach plan'][0]).map((x,i)=>{const [h,b]=heads(x),mis=/^misconception/i.test(h),ex=/^worked example/i.test(h);return `<details class="acc ${mis?'warn':''} ${ex?'ex':''}" ${i===0?'open':''}><summary>${mis?'<span class="ic">!</span>':ex?'<span class="ic">▶</span>':''}${esc(h||'Note')}</summary><div class="ab">${fmt(b||x)}</div></details>`}).join('')}</section>`:'';
-  const res=S2.resources||S2['extra resources']?`<section class="step"><h2><span class="sn">${sn()}</span>Go deeper</h2><ul class="resl">${[...(S2.resources||[]),...(S2['extra resources']||[])].flatMap(items).map(linkLine).join('')}</ul></section>`:'';
-  const prac=S2.practice?`<section class="step"><h2><span class="sn">${sn()}</span>Practice</h2><div class="practice">${fmt(S2.practice[0])}</div>${S2['extra exercises']?`<details class="acc"><summary>Extra exercises: predict first, then run</summary><div class="ab"><ol class="ex">${items(S2['extra exercises'][0]).map(x=>`<li>${fmt(x)}</li>`).join('')}</ol></div></details>`:''}</section>`:'';
-  const qz=S2.quiz?quizItems(S2.quiz[0]):[];
+  const teach=S2['teach plan']?.length?`<section class="step"><h2><span class="sn">${sn()}</span>Learn it</h2><p class="hint">Tap a heading to open it. Read one at a time.</p>${S2['teach plan'].map((x,i)=>{const [h,b]=headOf(x),mis=/^misconception/i.test(h),ex=/^worked example/i.test(h);return `<details class="acc ${mis?'warn':''} ${ex?'ex':''}" ${i===0?'open':''}><summary>${mis?'<span class="ic">!</span>':ex?'<span class="ic">▶</span>':''}${esc((h||'Note').replace(/\*\*/g,''))}</summary><div class="ab">${fmt(b||x)}</div></details>`}).join('')}</section>`:'';
+  const rl=[...(S2.resources||[]),...(S2['extra resources']||[])];
+  const res=rl.length?`<section class="step"><h2><span class="sn">${sn()}</span>Go deeper</h2><ul class="resl">${rl.flatMap(x=>/\n(•|\d+\.\s)/.test(x)?items(x):[x]).map(linkLine).join('')}</ul></section>`:'';
+  const ex=S2['extra exercises']||[];
+  const prac=S2.practice||ex.length?`<section class="step"><h2><span class="sn">${sn()}</span>Practice</h2>${S2.practice?`<div class="practice">${fmt(S2.practice.join('\n'))}</div>`:''}${ex.length?`<details class="acc"><summary>Extra exercises: predict first, then run</summary><div class="ab"><ol class="ex">${ex.flatMap(x=>/\n(•|\d+\.\s)/.test(x)?items(x):[x]).map(x=>`<li>${fmt(x.replace(/^\d+\.\s*/,''))}</li>`).join('')}</ol></div></details>`:''}</section>`:'';
+  const terms=S2['terms for the word bank']?`<p class="terms"><b>Words to remember:</b> ${esc(S2['terms for the word bank'].join(', ').replace(/\.$/,''))}</p>`:'';
+  const qz=S2.quiz?quizItems(S2.quiz):[];
   S.lq={id:c.id,qs:qz,i:0,right:0,show:false,fin:false};
   const quiz=qz.length?`<section class="step"><h2><span class="sn">${sn()}</span>Quiz</h2><div id="lq">${renderLQ()}</div></section>`:'';
-  return hd+goal+pre+teach+res+prac+quiz+`<div class="row" style="margin:22px 0"><button class="btn ${done?'':'pri'}" data-act="unitdone" data-id="${esc(c.id)}">${done?'Done on '+esc(c.done_on)+' (tap to undo)':'Mark this unit done'}</button></div>`;
+  return hd+goal+pre+teach+res+prac+terms+quiz+doneBtn(c,done);
 };
+const doneBtn=(c,done)=>`<div class="row" style="margin:22px 0"><button class="btn ${done?'':'pri'}" data-act="unitdone" data-id="${esc(c.id)}">${done?'Done on '+esc(c.done_on)+' (tap to undo)':'Mark this unit done'}</button></div>`;
 function renderLQ(){const z=S.lq;if(!z||!z.qs.length)return '';
   if(z.fin){const pct=Math.round(z.right/z.qs.length*100),pass=pct>=80;return `<div class="lqres ${pass?'pass':''}"><p class="score">${z.right}/${z.qs.length}</p><p>${pass?'Passed. You can mark the unit done.':'Under 80%. Re-read the ones you missed, then try again.'}</p><div class="row"><button class="btn" data-act="lqagain">Try again</button></div></div>`}
   const q=z.qs[z.i];return `<div class="prog"><i style="width:${z.i/z.qs.length*100}%"></i></div><p class="eyebrow">Question ${z.i+1} of ${z.qs.length}${q.kind?' · '+esc(q.kind):''}</p><p class="q">${fmt(q.q)}</p>`+
@@ -270,6 +285,7 @@ document.addEventListener('click',async e=>{
   else if(a==='selfmark'){await answerQ(t.dataset.k==='1');S.qz.i++;S.qz.got=false;draw(renderQ())}
   else if(a==='nextq'){S.qz.i++;S.qz.got=false;S.qz.pick=null;draw(renderQ())}
   else if(a==='togsubj'){e.preventDefault();localStorage.setItem('pocket-all-subjects',localStorage.getItem('pocket-all-subjects')==='1'?'0':'1');route()}
+  else if(a==='togcourses'){e.preventDefault();localStorage.setItem('pocket-all-courses',localStorage.getItem('pocket-all-courses')==='1'?'0':'1');route()}
   else if(a==='lqshow'){S.lq.show=true;document.getElementById('lq').innerHTML=renderLQ()}
   else if(a==='lqgot'){const z=S.lq;if(t.dataset.k==='1')z.right++;z.i++;z.show=false;if(z.i>=z.qs.length)z.fin=true;document.getElementById('lq').innerHTML=renderLQ()}
   else if(a==='lqagain'){const z=S.lq;z.i=0;z.right=0;z.show=false;z.fin=false;document.getElementById('lq').innerHTML=renderLQ()}
