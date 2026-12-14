@@ -10,7 +10,7 @@ const ico={today:'<path d="M12 3v2M12 19v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M3 1
  brain:'<path d="M9 4a3 3 0 0 0-3 3 3 3 0 0 0-2 5 3 3 0 0 0 2 5 3 3 0 0 0 6 1V4a3 3 0 0 0-3 0zM15 4a3 3 0 0 1 3 3 3 3 0 0 1 2 5 3 3 0 0 1-2 5 3 3 0 0 1-6 1"/>',
  notes:'<path d="M6 3h9l4 4v14H6z"/><path d="M9 12h7M9 16h5"/>',
  set:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/>'};
-const NAV=[['today','Today','today'],['academics','Academics','acad'],['brain','Brain','brain'],['notes','Notes','notes'],['settings','More','set']];
+const NAV=[['today','Today','today'],['courses','Courses','acad'],['brain','Brain','brain'],['notes','Notes','notes'],['settings','More','set']];
 $('#nav').innerHTML=NAV.map(([h,l,i])=>`<a href="#/${h}" data-n="${h}"><svg viewBox="0 0 24 24">${ico[i]}</svg><span>${l}</span></a>`).join('');
 
 let S={}; // transient session state
@@ -22,7 +22,7 @@ async function route(){
   const [,r='today',a,b]=location.hash.split('/');
   document.querySelectorAll('#nav a').forEach(x=>x.toggleAttribute('aria-current',x.dataset.n===r)||x.removeAttribute('aria-current'));
   document.querySelectorAll('#nav a').forEach(x=>{if(x.dataset.n===r)x.setAttribute('aria-current','page')});
-  const V={today,academics,subject,chapter,review,quiz,brain,notes,settings,doc,mistake};
+  const V={today,courses,academics,subject,chapter,review,quiz,brain,notes,settings,doc,mistake};
   app.innerHTML='<div class="view">'+await (V[r]||today)(decodeURIComponent(a||''),b)+'</div>';
   scrollTo(0,0);
 }
@@ -50,7 +50,15 @@ async function today(){
   <div class="row"><a class="btn pri" href="#/review/all" style="text-decoration:none">${dueN+fresh?`Review ${Math.min(dueN+fresh,20)} cards`:'Nothing due'}</a><a class="btn" href="#/mistake" style="text-decoration:none">Add a mistake</a></div>`;
 }
 
-/* ---------- Academics ---------- */
+/* ---------- Courses ---------- */
+async function courses(){
+  const cid=(await all('categories')).filter(c=>c.name==='Courses').map(c=>c.id);
+  const subs=(await all('subjects')).filter(x=>cid.includes(x.categoryId)).sort((a,b)=>a.name.localeCompare(b.name)), books=await all('books'), chs=await all('chapters');
+  const cards=subs.map(s=>{const bk=books.filter(b=>b.subjectId===s.id).map(b=>b.id),cs=chs.filter(c=>bk.includes(c.bookId)),dn=cs.filter(c=>c.done_on).length,nx=cs.filter(c=>!c.done_on).sort((a,b)=>(a.order-b.order))[0];
+    return `<a class="item course" href="#/subject/${encodeURIComponent(s.id)}" style="--c:${s.colour};text-decoration:none;color:inherit"><i class="dot"></i><span class="t"><b>${esc(s.name)}</b><small>${dn} of ${cs.length} units done</small><span class="prog thin"><i style="width:${cs.length?dn/cs.length*100:0}%"></i></span></span><span class="chev">›</span></a>`}).join('');
+  return `<p class="eyebrow">Skill stack</p><h1>Courses</h1><p class="lede">Pick a course, then a unit. Each unit is a short lesson with a quiz at the end.</p><div class="list">${cards||empty('No courses synced yet. Press Sync now in More.')}</div>`;
+}
+/* ---------- Academics (hidden from the menu; still opens by link) ---------- */
 async function academics(){
   const cats=await all('categories'),acad=new Set(cats.filter(c=>c.kind==='academics').map(c=>c.id));
   const showAll=localStorage.getItem('pocket-all-subjects')==='1', MAIN=['Biology','Chemistry','Add Maths'];
@@ -70,7 +78,8 @@ async function subject(id){
     return `<a class="item" href="#/chapter/${encodeURIComponent(c.id)}" style="--c:${s.colour};text-decoration:none;color:inherit"><i class="dot"></i><span class="t"><b>${c.done_on?'✓ ':''}${esc(c.title.replace(/\s*\(about[^)]*\)\s*$/,''))}</b><small>${(b.source||'').startsWith('Skill-Courses')?(c.done_on?'Done '+esc(c.done_on):c.start?'Start here':'Not done yet'):`${cc.length} cards${dn?` · ${dn} to do`:''}`}</small></span><span class="chev">›</span></a>`}).join('')}</div>`).join('');
   const docs=(await all('docs')).filter(d=>d.subjectId===id).sort((a,b)=>a.title.localeCompare(b.title,undefined,{numeric:true}));
   const lib=docs.length?['notes','paper'].map(k=>{const ds=docs.filter(d=>d.kind===k);return ds.length?`<h2>${k==='notes'?'Library: notes':'Library: past papers'}</h2><div class="list">${ds.map(d=>`<a class="item" href="#/doc/${encodeURIComponent(d.id)}" style="--c:${s.colour};text-decoration:none;color:inherit"><i class="dot"></i><span class="t"><b>${esc(d.title)}</b><small>${d.pages.length} pages${d.ms?.length?` · mark scheme ${d.ms.length}`:''}</small></span><span class="chev">›</span></a>`).join('')}</div>`:''}).join(''):'';
-  return `<a class="back" href="#/academics">‹ Subjects</a><h1>${esc(s.name)}</h1>${blocks}${lib}${!blocks&&!lib?empty('Nothing here yet.'):''}`;
+  const isCourse=(await all('categories')).some(c=>c.id===s.categoryId&&c.name==='Courses');
+  return `<a class="back" href="#/${isCourse?'courses':'academics'}">‹ ${isCourse?'Courses':'Subjects'}</a><h1>${esc(s.name)}</h1>${blocks}${lib}${!blocks&&!lib?empty('Nothing here yet.'):''}`;
 }
 async function chapter(id,tab){
   const c=await get('chapters',id); if(!c) return empty('Chapter not found');
@@ -83,15 +92,36 @@ async function chapter(id,tab){
   if(tab==='read') body=await readBlock(id,c,s,syl,qs);
   if(tab==='cards') body=cards.length?`<div class="card"><p class="eyebrow">${cards.length} cards · ${cards.filter(x=>isDue(x)||!x.seen).length} to do</p><div class="row"><a class="btn pri" href="#/review/${encodeURIComponent(id)}" style="text-decoration:none">Study this chapter</a></div></div>`+cards.map(x=>`<div class="note qa"><b>${esc(x.front)}</b><span>${esc(x.back)}</span></div>`).join(''):empty('No cards in this chapter.');
   if(tab==='quiz') body=qs.length?`<div class="card"><p class="eyebrow">${qs.length} questions</p><div class="row"><a class="btn pri" href="#/quiz/${encodeURIComponent(id)}/all" style="text-decoration:none">Start quiz</a><a class="btn" href="#/quiz/${encodeURIComponent(id)}/weak" style="text-decoration:none">Weak ones only</a></div></div>`:empty('No questions in this chapter.');
-  if(tab==='learn') body=learnBlock(c,plain);
+  if(tab==='learn') body=lessonBlock(c,plain);
   if(tab==='notes') body=notesBlock(id,course?plain.filter(n=>!n.auto):plain);
-  return `<a class="back" href="#/subject/${encodeURIComponent(s.id)}">‹ ${esc(s.name)}</a><p class="eyebrow">${esc(b.title)}</p><h1>${esc(c.title)}</h1><div class="tabs" role="tablist">${course?T('learn','Learn')+T('notes','My notes'):`${syl.length?T('read','Read'):''}${T('cards','Cards')}${T('quiz','Quiz')}${T('notes','Notes')}`}</div>${body}`;
+  return `<a class="back" href="#/subject/${encodeURIComponent(s.id)}">‹ ${esc(s.name)}</a><p class="eyebrow">${esc(b.title)}</p><h1>${esc(c.title.replace(/\s*\(about[^)]*\)\s*$/,''))}</h1><div class="tabs" role="tablist">${course?T('learn','Learn')+T('notes','My notes'):`${syl.length?T('read','Read'):''}${T('cards','Cards')}${T('quiz','Quiz')}${T('notes','Notes')}`}</div>${body}`;
 }
 const noteNo=n=>parseInt(String(n.id).replace(/^.*-t/,''))||0;
-const learnBlock=(c,ns)=>{const ds=ns.filter(n=>n.auto).sort((a,b)=>noteNo(a)-noteNo(b));
-  return `<div class="row" style="margin:6px 0 14px"><button class="btn ${c.done_on?'':'pri'}" data-act="unitdone" data-id="${esc(c.id)}">${c.done_on?'Done on '+esc(c.done_on)+' (tap to undo)':'Mark this unit done'}</button></div>`+
-  (ds.length?ds.map(n=>`<div class="note">${fmt(n.text)}</div>`).join(''):empty('This unit has no text yet.'))+
-  `<div class="row" style="margin:14px 0"><button class="btn ${c.done_on?'':'pri'}" data-act="unitdone" data-id="${esc(c.id)}">${c.done_on?'Done (tap to undo)':'Mark this unit done'}</button></div>`};
+const mins=t=>(String(t).match(/about (\d+(?:-\d+)?) min/)||[])[1];
+const lab=t=>{const m=String(t).match(/^\*\*([^*]+?):?\*\*:?\s*([\s\S]*)$/);return m?[m[1].toLowerCase().replace(/:$/,''),m[2]]:['',String(t)]};
+const items=b=>b.split(/\n(?=•|\d+\.\s)/).map(x=>x.replace(/^•\s*|^\d+\.\s*/,'').trim()).filter(Boolean);
+const code=t=>fmt(t).replace(/<br>/g,'<br>');
+const heads=t=>{const m=String(t).match(/^\*\*([^*]+?):?\*\*:?\s*([\s\S]*)$/);return m?[m[1].replace(/:$/,''),m[2]]:['',String(t)]};
+const linkLine=t=>{const m=String(t).match(/^([\s\S]*?)\s*(https?:\/\/[^\s)\]]+)\s*(\[[^\]]*\])?\s*$/);if(!m)return `<li>${fmt(t)}</li>`;const ok=m[3]?`<span class="chk-tag">${esc(m[3].slice(1,-1))}</span>`:'';return `<li class="res"><a class="reslink" href="${esc(m[2])}" target="_blank" rel="noopener">${esc(m[1].replace(/[:\-–\s]+$/,'')||'Open')}<span aria-hidden="true"> ↗</span></a>${ok}</li>`};
+const quizItems=b=>items(b).map(x=>{const m=x.match(/^(?:([A-Za-z][A-Za-z \-]*?):\s*)?([\s\S]*?)\s*\[([\s\S]*)\]\s*$/);return m?{kind:m[1]||'',q:m[2],a:m[3]}:{kind:'',q:x,a:''}});
+const lessonBlock=(c,ns)=>{
+  const ds=ns.filter(n=>n.auto).sort((a,b)=>noteNo(a)-noteNo(b)), S2={};ds.forEach(n=>{const [k,v]=lab(n.text);S2[k.split(' (')[0]]=(S2[k.split(' (')[0]]||[]).concat(v)});
+  const m=mins(c.title), done=!!c.done_on; let sc=0; const sn=()=>++sc;
+  const hd=`<div class="lhead"><span class="chip">${m?esc(m)+' min':'Unit'}</span>${done?`<span class="chip ok">Done ${esc(c.done_on)}</span>`:''}</div>`;
+  const goal=S2.goal?`<div class="goal"><p class="lab">Goal</p><p>${fmt(S2.goal[0])}</p></div>`:'';
+  const pre=S2['pre-check']?`<section class="step"><h2><span class="sn">${sn()}</span>Try first</h2><p class="hint">Answer these from memory before you read. Wrong guesses are fine: they make the reading stick.</p><ol class="pre">${S2['pre-check'].flatMap(v=>v.split(/\s*\(\d+\)\s*/).filter(Boolean)).map(x=>`<li>${fmt(x)}</li>`).join('')}</ol></section>`:'';
+  const teach=S2['teach plan']?`<section class="step"><h2><span class="sn">${sn()}</span>Learn it</h2><p class="hint">Tap a heading to open it. Read one at a time.</p>${items(S2['teach plan'][0]).map((x,i)=>{const [h,b]=heads(x),mis=/^misconception/i.test(h),ex=/^worked example/i.test(h);return `<details class="acc ${mis?'warn':''} ${ex?'ex':''}" ${i===0?'open':''}><summary>${mis?'<span class="ic">!</span>':ex?'<span class="ic">▶</span>':''}${esc(h||'Note')}</summary><div class="ab">${fmt(b||x)}</div></details>`}).join('')}</section>`:'';
+  const res=S2.resources||S2['extra resources']?`<section class="step"><h2><span class="sn">${sn()}</span>Go deeper</h2><ul class="resl">${[...(S2.resources||[]),...(S2['extra resources']||[])].flatMap(items).map(linkLine).join('')}</ul></section>`:'';
+  const prac=S2.practice?`<section class="step"><h2><span class="sn">${sn()}</span>Practice</h2><div class="practice">${fmt(S2.practice[0])}</div>${S2['extra exercises']?`<details class="acc"><summary>Extra exercises: predict first, then run</summary><div class="ab"><ol class="ex">${items(S2['extra exercises'][0]).map(x=>`<li>${fmt(x)}</li>`).join('')}</ol></div></details>`:''}</section>`:'';
+  const qz=S2.quiz?quizItems(S2.quiz[0]):[];
+  S.lq={id:c.id,qs:qz,i:0,right:0,show:false,fin:false};
+  const quiz=qz.length?`<section class="step"><h2><span class="sn">${sn()}</span>Quiz</h2><div id="lq">${renderLQ()}</div></section>`:'';
+  return hd+goal+pre+teach+res+prac+quiz+`<div class="row" style="margin:22px 0"><button class="btn ${done?'':'pri'}" data-act="unitdone" data-id="${esc(c.id)}">${done?'Done on '+esc(c.done_on)+' (tap to undo)':'Mark this unit done'}</button></div>`;
+};
+function renderLQ(){const z=S.lq;if(!z||!z.qs.length)return '';
+  if(z.fin){const pct=Math.round(z.right/z.qs.length*100),pass=pct>=80;return `<div class="lqres ${pass?'pass':''}"><p class="score">${z.right}/${z.qs.length}</p><p>${pass?'Passed. You can mark the unit done.':'Under 80%. Re-read the ones you missed, then try again.'}</p><div class="row"><button class="btn" data-act="lqagain">Try again</button></div></div>`}
+  const q=z.qs[z.i];return `<div class="prog"><i style="width:${z.i/z.qs.length*100}%"></i></div><p class="eyebrow">Question ${z.i+1} of ${z.qs.length}${q.kind?' · '+esc(q.kind):''}</p><p class="q">${fmt(q.q)}</p>`+
+   (z.show?`<div class="expl"><b style="color:var(--ink)">Answer:</b> ${fmt(q.a||'Check your notes.')}</div><div class="row"><button class="btn bad" data-act="lqgot" data-k="0">I missed it</button><button class="btn good" data-act="lqgot" data-k="1">I got it</button></div>`:`<p class="hint">Say or write your answer first, then check.</p><button class="btn pri" data-act="lqshow">Show answer</button>`)}
 async function courseNext(){
   const cid=(await all('categories')).filter(c=>c.name==='Courses').map(c=>c.id); if(!cid.length) return [];
   const subs=(await all('subjects')).filter(s=>cid.includes(s.categoryId)),books=await all('books'),chs=await all('chapters');
@@ -240,6 +270,9 @@ document.addEventListener('click',async e=>{
   else if(a==='selfmark'){await answerQ(t.dataset.k==='1');S.qz.i++;S.qz.got=false;draw(renderQ())}
   else if(a==='nextq'){S.qz.i++;S.qz.got=false;S.qz.pick=null;draw(renderQ())}
   else if(a==='togsubj'){e.preventDefault();localStorage.setItem('pocket-all-subjects',localStorage.getItem('pocket-all-subjects')==='1'?'0':'1');route()}
+  else if(a==='lqshow'){S.lq.show=true;document.getElementById('lq').innerHTML=renderLQ()}
+  else if(a==='lqgot'){const z=S.lq;if(t.dataset.k==='1')z.right++;z.i++;z.show=false;if(z.i>=z.qs.length)z.fin=true;document.getElementById('lq').innerHTML=renderLQ()}
+  else if(a==='lqagain'){const z=S.lq;z.i=0;z.right=0;z.show=false;z.fin=false;document.getElementById('lq').innerHTML=renderLQ()}
   else if(a==='unitdone'){const c=await get('chapters',t.dataset.id);if(c){c.done_on=c.done_on?null:day();await put('chapters',c);route()}}
   else if(a==='addnote'){const v=$('#nt').value.trim();if(!v)return;await put('notes',{id:'n-'+Date.now(),parentId:t.dataset.p,text:v});route()}
   else if(a==='addmistake'){const m=$('#mm'),g=i=>$(i).value.trim(),sub=g('#ms'),top=g('#mt'),q=g('#mq'),an=g('#ma'),w=g('#mw');
