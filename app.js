@@ -53,12 +53,13 @@ async function today(){
 /* ---------- Academics ---------- */
 async function academics(){
   const cats=await all('categories'),acad=new Set(cats.filter(c=>c.kind==='academics').map(c=>c.id));
-  const subs=(await all('subjects')).filter(x=>acad.has(x.categoryId)), cards=await all('cards'), chs=await all('chapters'), books=await all('books');
+  const showAll=localStorage.getItem('pocket-all-subjects')==='1', MAIN=['Biology','Chemistry','Add Maths'];
+  const subs=(await all('subjects')).filter(x=>acad.has(x.categoryId)&&(showAll||MAIN.includes(x.name))), cards=await all('cards'), chs=await all('chapters'), books=await all('books');
   if(!subs.length) return `<p class="eyebrow">Academics</p><h1>Subjects</h1>${empty('No subjects yet. Import a deck in More and your subjects appear here.')}`;
   const rows=subs.sort((a,b)=>a.name.localeCompare(b.name)).map(s=>{
     const bk=books.filter(b=>b.subjectId===s.id).map(b=>b.id), cs=chs.filter(c=>bk.includes(c.bookId)).map(c=>c.id), n=cards.filter(c=>cs.includes(c.chapterId)).length;
     return `<a class="item" href="#/subject/${encodeURIComponent(s.id)}" style="--c:${s.colour};text-decoration:none;color:inherit"><i class="dot"></i><span class="t"><b>${esc(s.name)}</b><small>${cs.length} chapter${cs.length===1?"":"s"} · ${n} card${n===1?"":"s"}</small></span><span class="chev">›</span></a>`}).join('');
-  return `<p class="eyebrow">Academics</p><h1>Subjects</h1><p class="lede">Pick a subject, then a chapter.</p><div class="list">${rows}</div>`;
+  return `<p class="eyebrow">Academics</p><h1>Subjects</h1><p class="lede">Pick a subject, then a chapter.</p><div class="list">${rows}</div><p class="src" style="margin-top:18px"><a href="#" data-act="togsubj" style="color:var(--dim)">${showAll?'Show only Biology, Chemistry and Add Maths':'Show other subjects'}</a></p>`;
 }
 async function subject(id){
   const s=await get('subjects',id); if(!s) return empty('Subject not found');
@@ -102,18 +103,22 @@ const words=t=>new Set(String(t).toLowerCase().replace(/^\d+\s*/,'').split(/[^a-
 const ticks=()=>{try{return JSON.parse(localStorage.getItem('pocket-ticks')||'{}')}catch{return{}}};
 const cmdWord=t=>{const m=String(t).match(/^(\S+)([\s\S]*)$/);return m?`<b>${esc(m[1])}</b>${esc(m[2])}`:esc(t)};
 const points=t=>String(t).replace(/([.!?])\s+(?=[A-Z0-9])/g,(m,p,o,all)=>/\b(e\.g|i\.e|vs|approx|Fig|No)\.$/.test(all.slice(0,o+1))?m:p+'\u0001').split('\u0001').map(x=>x.trim()).filter(Boolean);
-const obRow=(n,tk)=>`<label class="ob"><input type="checkbox" data-tick="${esc(n.id)}" ${tk[n.id]?'checked':''}><span class="bx" aria-hidden="true"></span><span class="tx">${cmdWord(n.text)}</span></label>`;
+const inl=t=>esc(t).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>');
+const rich=t=>{const L=String(t).includes('\n')?String(t).split('\n'):points(t).map(x=>'- '+x);let h='',open=false;const cl=()=>{if(open){h+='</ul>';open=false}};
+  for(const l of L){if(l.startsWith('## ')){cl();h+=`<h3 class="rh">${inl(l.slice(3))}</h3>`}else if(l.startsWith('- ')){if(!open){h+='<ul class="pts">';open=true}h+=`<li>${inl(l.slice(2))}</li>`}else if(l.trim()){cl();h+=`<p class="rp">${inl(l)}</p>`}}cl();return h};
+const obText=t=>{const p=String(t).split(/\s*\(([a-z])\)\s+/);if(p.length<4)return cmdWord(t);let h=cmdWord(p[0].replace(/:\s*$/,'')),l='';for(let i=1;i<p.length;i+=2)l+=`<li>${esc(p[i+1].replace(/[;,]\s*(and|or)?\s*$/,''))}</li>`;return h+`<ul class="parts">${l}</ul>`};
+const obRow=(n,tk)=>`<label class="ob"><input type="checkbox" data-tick="${esc(n.id)}" ${tk[n.id]?'checked':''}><span class="bx" aria-hidden="true"></span><span class="tx">${obText(n.text)}</span></label>`;
 async function readBlock(id,c,s,syl,qs){
   const objs=syl.filter(n=>n.kind==='obj'), subs=[...new Set(objs.map(n=>n.sub))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true})), tk=ticks();
   const nC=objs.filter(n=>n.tier==='Core').length, nS=objs.filter(n=>n.tier==='Supplement').length, got=objs.filter(n=>tk[n.id]).length;
   const cw=words(c.title), lib=(await all('docs')).filter(d=>d.subjectId===s.id&&d.kind==='notes'&&(()=>{const w=words(d.title.replace(/\(PMT notes\)/,''));if(!w.size||!cw.size)return false;let k=0;w.forEach(x=>{if(cw.has(x))k++});return k/Math.min(w.size,cw.size)>=0.6})());
   const go=qs.length?`<div class="row" style="margin:18px 0"><a class="btn pri" href="#/quiz/${encodeURIComponent(id)}/all" style="text-decoration:none">Quiz me: ${qs.length} questions, ${qs.reduce((a,q)=>a+(q.marks||1),0)} marks</a></div>`:`<p class="src">Questions for this chapter are not added yet.</p>`;
-  return `<div class="readhead"><p class="lede">Read your textbook chapter first. Then tick each point you could explain without looking. Points come from the Cambridge syllabus guide.</p><p class="tally"><b id="tkn">${got}</b> of ${objs.length} ticked${nS?` · ${nC} Core, ${nS} Supplement`:''}</p><div class="prog"><i id="tkb" style="width:${objs.length?got/objs.length*100:0}%"></i></div></div>${go}`+
+  return `<div class="readhead"><p class="lede">Read the summary under each heading. Open the checklist to tick what you could explain without looking.</p><p class="tally"><b id="tkn">${got}</b> of ${objs.length} ticked${nS?` · ${nC} Core, ${nS} Supplement`:''}</p><div class="prog"><i id="tkb" style="width:${objs.length?got/objs.length*100:0}%"></i></div></div>${go}`+
    (lib.length?`<h2>Your library notes</h2><div class="list">${lib.map(d=>`<a class="item" href="#/doc/${encodeURIComponent(d.id)}" style="--c:${s.colour};text-decoration:none;color:inherit"><i class="dot"></i><span class="t"><b>${esc(d.title)}</b><small>${d.pages.length} pages</small></span><span class="chev">›</span></a>`).join('')}</div>`:'')+
    subs.map(sb=>{const key=syl.filter(n=>n.kind==='key'&&n.sub===sb).sort((a,b)=>a.order-b.order), ob=objs.filter(n=>n.sub===sb).sort((a,b)=>a.order-b.order), m=sb.match(/^([\d.]+)\s+(.*)$/), core=ob.filter(n=>n.tier!=='Supplement'), sup=ob.filter(n=>n.tier==='Supplement');
      return `<section class="sub"><h2 class="subh">${m?`<span class="num">${esc(m[1])}</span>${esc(m[2])}`:esc(sb)}</h2>`+
-       (key.length?`<div class="sum"><p class="lab">In short</p><ul class="pts">${key.flatMap(n=>points(n.text)).map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>`:'')+
-       `<div class="chk">${core.length?`${sup.length?'<p class="lab">Core</p>':'<p class="lab">You should be able to</p>'}${core.map(n=>obRow(n,tk)).join('')}`:''}${sup.length?`<p class="lab supp">Supplement (extended only)</p>${sup.map(n=>obRow(n,tk)).join('')}`:''}</div></section>`}).join('')+go;
+       (key.length?`<div class="sum">${key.map(n=>rich(n.text)).join('')}</div>`:'')+
+       `<details class="chk"><summary>Syllabus checklist (${ob.length})</summary>${core.length?`${sup.length?'<p class="lab">Core</p>':'<p class="lab">You should be able to</p>'}${core.map(n=>obRow(n,tk)).join('')}`:''}${sup.length?`<p class="lab supp">Supplement (extended only)</p>${sup.map(n=>obRow(n,tk)).join('')}`:''}</details></section>`}).join('')+go;
 }
 const notesBlock=(pid,ns)=>`<div class="card"><textarea id="nt" rows="3" placeholder="Write a note…"></textarea><div class="row" style="margin-top:10px"><button class="btn pri" data-act="addnote" data-p="${esc(pid)}">Save note</button></div></div>`+
   (ns.length?ns.sort((a,b)=>(b.updated||0)-(a.updated||0)).map(n=>`<div class="note">${esc(n.text)}<small>${n.auto?'From deck':new Date(n.updated).toLocaleDateString('en-GB')} ${n.auto?'':`· <a href="#" data-act="delnote" data-id="${esc(n.id)}" style="color:var(--dim)">delete</a>`}</small></div>`).join(''):empty('No notes yet.'));
@@ -232,6 +237,7 @@ document.addEventListener('click',async e=>{
   else if(a==='reveal'){S.qz.got=true;draw(renderQ())}
   else if(a==='selfmark'){await answerQ(t.dataset.k==='1');S.qz.i++;S.qz.got=false;draw(renderQ())}
   else if(a==='nextq'){S.qz.i++;S.qz.got=false;S.qz.pick=null;draw(renderQ())}
+  else if(a==='togsubj'){e.preventDefault();localStorage.setItem('pocket-all-subjects',localStorage.getItem('pocket-all-subjects')==='1'?'0':'1');route()}
   else if(a==='unitdone'){const c=await get('chapters',t.dataset.id);if(c){c.done_on=c.done_on?null:day();await put('chapters',c);route()}}
   else if(a==='addnote'){const v=$('#nt').value.trim();if(!v)return;await put('notes',{id:'n-'+Date.now(),parentId:t.dataset.p,text:v});route()}
   else if(a==='addmistake'){const m=$('#mm'),g=i=>$(i).value.trim(),sub=g('#ms'),top=g('#mt'),q=g('#mq'),an=g('#ma'),w=g('#mw');
