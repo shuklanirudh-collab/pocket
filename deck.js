@@ -37,7 +37,7 @@ export async function importDeck(d){
   const color=COLORS[[...d.subject].reduce((a,c)=>a+c.charCodeAt(0),0)%COLORS.length];
   await keep('subjects',{id:subId,categoryId:catId,name:d.subject,colour:color});
   await keep('books',{id:bookId,subjectId:subId,title:d.book,source:d.source||''});
-  await keep('chapters',{id:chId,bookId,title:d.chapter,order:d.order??0});
+  await keep('chapters',{id:chId,bookId,title:d.chapter,order:d.order??0,...(d.start?{start:true}:{})});
   let i=0;
   for(const c of d.cards||[]){i++;await keep('cards',{id:`${chId}-c${c.id||i}`,chapterId:chId,front:c.front,back:c.back,tags:c.tags||[],due:0,streak:0,lapses:0,seen:0});out.cards++}
   i=0;for(const q of d.questions||[]){i++;await keep('questions',{id:`${chId}-q${q.id||i}`,chapterId:chId,type:q.type||'short',prompt:q.prompt,options:q.options||[],answer:q.answer,explanation:q.explanation||'',marks:q.marks||1,tier:q.tier||'',obj:q.obj||''});out.questions++}
