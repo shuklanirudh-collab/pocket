@@ -14,7 +14,29 @@ const NAV=[['today','Today','today'],['courses','Courses','acad'],['brain','Brai
 $('#nav').innerHTML=NAV.map(([h,l,i])=>`<a href="#/${h}" data-n="${h}"><svg viewBox="0 0 24 24">${ico[i]}</svg><span>${l}</span></a>`).join('');
 
 let S={}; // transient session state
-const fmt=t=>{const bl=[];let r=esc(t).replace(/```(?:\w+)?\n([\s\S]*?)```/g,(m,c)=>{bl.push(c.replace(/\n$/,''));return '\u0002'+(bl.length-1)+'\u0002'});r=r.replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/`([^`]+)`/g,'<code>$1</code>').replace(/(https?:\/\/[^\s)\]<]+)/g,'<a href="$1" target="_blank" rel="noopener">$1</a>').replace(/\n/g,'<br>');return r.replace(/\u0002(\d+)\u0002/g,(m,k)=>'<pre class="cb"><code>'+bl[k]+'</code></pre>')};
+const chartSvg=raw=>{let d;try{d=JSON.parse(raw.replace(/&quot;/g,'"').replace(/&#39;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&'))}catch(e){return ''}
+  const xs=d.x||[],ys=d.y||[];if(!xs.length||xs.length!==ys.length)return '';
+  const W=340,H=210,L=46,R=12,T=30,B=46,pw=W-L-R,ph=H-T-B,mx0=Math.max(...ys),mn=Math.min(0,...ys),mx=(mx0>0?mx0*1.1:1),n=xs.length;
+  const yv=v=>T+ph-(v-mn)/(mx-mn)*ph,xc=k=>L+pw*(k+.5)/n,fm=v=>Math.abs(v)>=100?String(Math.round(v)):String(+v.toPrecision(2));
+  let g=`<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(d.title||'chart')}"><text x="${W/2}" y="16" class="ct">${esc(d.title||'')}</text>`;
+  for(let k=0;k<=4;k++){const v=mn+(mx-mn)*k/4,y=yv(v);g+=`<line x1="${L}" x2="${W-R}" y1="${y}" y2="${y}" class="gl"/><text x="${L-6}" y="${y+4}" class="ay">${fm(v)}</text>`}
+  if(d.type==='line'){g+=`<polyline class="ln" points="${ys.map((v,k)=>xc(k)+','+yv(v)).join(' ')}"/>`+ys.map((v,k)=>`<circle class="pt" cx="${xc(k)}" cy="${yv(v)}" r="3.5"/>`).join('')}
+  else{const bw=Math.min(40,pw/n*.62);g+=ys.map((v,k)=>{const y=yv(Math.max(v,0)),h=Math.abs(yv(v)-yv(0));return `<rect class="bar" x="${xc(k)-bw/2}" y="${v>=0?y:yv(0)}" width="${bw}" height="${Math.max(h,1)}" rx="3"/><text x="${xc(k)}" y="${(v>=0?y:yv(0))-4}" class="bv">${fm(v)}</text>`}).join('')}
+  g+=xs.map((v,k)=>`<text x="${xc(k)}" y="${H-B+16}" class="ax">${esc(String(v).length>11?String(v).slice(0,10)+'…':v)}</text>`).join('');
+  if(d.xlabel)g+=`<text x="${L+pw/2}" y="${H-6}" class="al">${esc(d.xlabel)}</text>`;
+  if(d.ylabel)g+=`<text transform="translate(11 ${T+ph/2}) rotate(-90)" class="al">${esc(d.ylabel)}</text>`;
+  return `<figure class="figc">${g}</svg>${d.note?`<figcaption>${esc(d.note)}</figcaption>`:''}</figure>`};
+const tblHtml=blk=>{const ls=blk.trim().split('\n').map(l=>l.trim()),hasSep=ls[1]&&/^\|[\s:|-]+\|$/.test(ls[1]);
+  const cells=l=>l.replace(/^\||\|$/g,'').split('|').map(c=>c.trim());
+  const body=ls.filter((l,k)=>!(hasSep&&k===1)),head=hasSep?body.shift():null;
+  return `<div class="tblw"><table class="tbl">${head?`<thead><tr>${cells(head).map(c=>`<th>${c}</th>`).join('')}</tr></thead>`:''}<tbody>${body.map(l=>`<tr>${cells(l).map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`};
+const fmt=t=>{const bl=[];let r=esc(t).replace(/```(\w+)?\n([\s\S]*?)```/g,(m,lang,c)=>{bl.push(lang==='chart'?chartSvg(c):'<pre class="cb"><code>'+c.replace(/\n$/,'')+'</code></pre>');return '\u0002'+(bl.length-1)+'\u0002'});r=r.replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/`([^`]+)`/g,'<code>$1</code>').replace(/(https?:\/\/[^\s)\]<]+)/g,'<a href="$1" target="_blank" rel="noopener">$1</a>');r=r.replace(/(?:^|\n)((?:\|[^\n]*\|[ \t]*(?:\n|$))+)/g,(m,b)=>'\n\u0003'+tblHtml(b)+'\u0003\n');r=r.replace(/\n/g,'<br>').replace(/<br>?\u0003/g,'').replace(/\u0003<br>?/g,'').replace(/\u0003/g,'');return r.replace(/\u0002(\d+)\u0002/g,(m,k)=>bl[k])};
+/* display-only cleanup of course text: no sources, no [check] tags, second person */
+const clean=t=>{const x=String(t);if(/^\s*(?:\d+\.\s|Exam-style:)/.test(x))return x;
+  return x.replace(/\s*\*\*\[[^\]]*\]\*\*/g,'').replace(/\s*\[[^\]]*(?:check|source|found by search|not opened)[^\]]*\]/gi,'')
+   .replace(/\((?:[A-Z][\w.\- ]+ et al\.? ?\d{4}):\s*([^()]*)\)/g,'($1)')
+   .replace(/\s*\((?:[^()]*?(?:et al\.?|OpenStax|Khan Academy|PubMed|PMC|checked)[^()]*)\)/g,'')
+   .replace(/\bhis\b/g,'your').replace(/\bHis\b/g,'Your')};
 const msg=(el,t,k='')=>{el.className='msg '+k;el.textContent=t};
 const day=()=>dayKey();
 
@@ -93,7 +115,7 @@ async function chapter(id,tab){
   if(tab==='read') body=await readBlock(id,c,s,syl,qs);
   if(tab==='cards') body=cards.length?`<div class="card"><p class="eyebrow">${cards.length} cards · ${cards.filter(x=>isDue(x)||!x.seen).length} to do</p><div class="row"><a class="btn pri" href="#/review/${encodeURIComponent(id)}" style="text-decoration:none">Study this chapter</a></div></div>`+cards.map(x=>`<div class="note qa"><b>${esc(x.front)}</b><span>${esc(x.back)}</span></div>`).join(''):empty('No cards in this chapter.');
   if(tab==='quiz') body=qs.length?`<div class="card"><p class="eyebrow">${qs.length} questions</p><div class="row"><a class="btn pri" href="#/quiz/${encodeURIComponent(id)}/all" style="text-decoration:none">Start quiz</a><a class="btn" href="#/quiz/${encodeURIComponent(id)}/weak" style="text-decoration:none">Weak ones only</a></div></div>`:empty('No questions in this chapter.');
-  if(tab==='learn') body=lessonBlock(c,plain);
+  if(tab==='learn') body=lessonBlock(c,plain,qs);
   if(tab==='notes') body=notesBlock(id,course?plain.filter(n=>!n.auto):plain);
   return `<a class="back" href="#/subject/${encodeURIComponent(s.id)}">‹ ${esc(s.name)}</a><p class="eyebrow">${esc(b.title)}</p><h1>${esc(c.title.replace(/\s*\(about[^)]*\)\s*$/,''))}</h1><div class="tabs" role="tablist">${course?T('learn','Learn')+T('notes','My notes'):`${syl.length?T('read','Read'):''}${T('cards','Cards')}${T('quiz','Quiz')}${T('notes','Notes')}`}</div>${body}`;
 }
@@ -113,8 +135,8 @@ function sections(ns){const out=[];let cur=null;
     else if(/^exam-style:/i.test(t)){let q=out.find(x=>x.k==='quiz');if(!q){q={k:'quiz',parts:[]};out.push(q)}q.parts.push(t)}
     else if(cur)cur.parts.push(t);else{cur={k:'',parts:[t]};out.push(cur)}}
   const M={};out.forEach(x=>{(M[x.k]=M[x.k]||[]).push(...x.parts)});return M}
-const lessonBlock=(c,ns)=>{
-  const ds=ns.filter(n=>n.auto).sort((a,b)=>noteNo(a)-noteNo(b)), S2=sections(ds);
+const lessonBlock=(c,ns,mq=[])=>{
+  const ds=ns.filter(n=>n.auto).sort((a,b)=>noteNo(a)-noteNo(b)).map(n=>({...n,text:clean(n.text)})), S2=sections(ds);
   const m=mins(c.title), done=!!c.done_on; let sc=0; const sn=()=>++sc;
   const hd=`<div class="lhead">${m?`<span class="chip">${esc(m)} min</span>`:''}${done?`<span class="chip ok">Done ${esc(c.done_on)}</span>`:''}</div>`;
   const known=S2.goal||S2['teach plan']||S2.quiz;
@@ -123,13 +145,14 @@ const lessonBlock=(c,ns)=>{
   const pre=S2['pre-check']?`<section class="step"><h2><span class="sn">${sn()}</span>Try first</h2><p class="hint">Answer these from memory before you read. Wrong guesses are fine: they make the reading stick.</p><ol class="pre">${S2['pre-check'].flatMap(v=>v.split(/\s*\(\d+\)\s*/).filter(Boolean)).map(x=>`<li>${fmt(x)}</li>`).join('')}</ol></section>`:'';
   const teach=S2['teach plan']?.length?`<section class="step"><h2><span class="sn">${sn()}</span>Learn it</h2><p class="hint">Tap a heading to open it. Read one at a time.</p>${S2['teach plan'].map((x,i)=>{const [h,b]=headOf(x),mis=/^misconception/i.test(h),ex=/^worked example/i.test(h);return `<details class="acc ${mis?'warn':''} ${ex?'ex':''}" ${i===0?'open':''}><summary>${mis?'<span class="ic">!</span>':ex?'<span class="ic">▶</span>':''}${esc((h||'Note').replace(/\*\*/g,''))}</summary><div class="ab">${fmt(b||x)}</div></details>`}).join('')}</section>`:'';
   const rl=[...(S2.resources||[]),...(S2['extra resources']||[])];
-  const res=rl.length?`<section class="step"><h2><span class="sn">${sn()}</span>Go deeper</h2><ul class="resl">${rl.flatMap(x=>/\n(•|\d+\.\s)/.test(x)?items(x):[x]).map(linkLine).join('')}</ul></section>`:'';
+  const res=false&&rl.length?`<section class="step"><h2><span class="sn">${sn()}</span>Go deeper</h2><ul class="resl">${rl.flatMap(x=>/\n(•|\d+\.\s)/.test(x)?items(x):[x]).map(linkLine).join('')}</ul></section>`:'';
   const ex=S2['extra exercises']||[];
   const prac=S2.practice||ex.length?`<section class="step"><h2><span class="sn">${sn()}</span>Practice</h2>${S2.practice?`<div class="practice">${fmt(S2.practice.join('\n'))}</div>`:''}${ex.length?`<details class="acc"><summary>Extra exercises: predict first, then run</summary><div class="ab"><ol class="ex">${ex.flatMap(x=>/\n(•|\d+\.\s)/.test(x)?items(x):[x]).map(x=>`<li>${fmt(x.replace(/^\d+\.\s*/,''))}</li>`).join('')}</ol></div></details>`:''}</section>`:'';
   const terms=S2['terms for the word bank']?`<p class="terms"><b>Words to remember:</b> ${esc(S2['terms for the word bank'].join(', ').replace(/\.$/,''))}</p>`:'';
   const qz=S2.quiz?quizItems(S2.quiz):[];
   S.lq={id:c.id,qs:qz,i:0,right:0,show:false,fin:false};
-  const quiz=qz.length?`<section class="step"><h2><span class="sn">${sn()}</span>Quiz</h2><div id="lq">${renderLQ()}</div></section>`:'';
+  const mcq=mq.length?`<section class="step"><h2><span class="sn">${sn()}</span>Quiz</h2><p class="hint">${mq.length} questions, marked for you. Wrong answers come back tomorrow as review cards.</p><div class="row"><a class="btn pri" href="#/quiz/${encodeURIComponent(c.id)}/all" style="text-decoration:none">Start quiz</a></div></section>`:'';
+  const quiz=mq.length?mcq:qz.length?`<section class="step"><h2><span class="sn">${sn()}</span>Quiz</h2><div id="lq">${renderLQ()}</div></section>`:'';
   return hd+goal+pre+teach+res+prac+terms+quiz+doneBtn(c,done);
 };
 const doneBtn=(c,done)=>`<div class="row" style="margin:22px 0"><button class="btn ${done?'':'pri'}" data-act="unitdone" data-id="${esc(c.id)}">${done?'Done on '+esc(c.done_on)+' (tap to undo)':'Mark this unit done'}</button></div>`;
@@ -210,17 +233,18 @@ function renderCard(){
 async function quiz(ch,mode='all'){
   let qs=(await all('questions')).filter(q=>q.chapterId===ch);
   if(mode==='weak'){const at=await all('attempts'),last={};at.sort((a,b)=>a.updated-b.updated).forEach(a=>last[a.questionId]=a.correct);qs=qs.filter(q=>last[q.id]===false)}
-  S.qz={qs,i:0,score:0,max:0,got:false,ch};
+  const c0=await get('chapters',ch),b0=c0?await get('books',c0.bookId):null;
+  S.qz={qs,i:0,score:0,max:0,got:false,ch,back:'#/chapter/'+encodeURIComponent(ch)+((b0&&(b0.source||'').startsWith('Skill-Courses'))?'':'/quiz')};
   return renderQ();
 }
 function renderQ(){
   const z=S.qz;
-  if(!z.qs.length) return `<a class="back" href="#/chapter/${encodeURIComponent(z.ch)}/quiz">‹ Chapter</a>${empty('No questions to show. Nothing weak yet.')}`;
-  if(z.i>=z.qs.length) return `<p class="eyebrow">Quiz done</p><div class="score">${z.score}<span style="color:var(--dim)"> / ${z.max}</span></div><p class="lede">Questions you missed are saved under “Weak ones only” and come back tomorrow as review cards.</p><div class="row"><a class="btn pri" href="#/chapter/${encodeURIComponent(z.ch)}/quiz" style="text-decoration:none">Back to chapter</a></div>`;
+  if(!z.qs.length) return `<a class="back" href="${z.back}">‹ Chapter</a>${empty('No questions to show. Nothing weak yet.')}`;
+  if(z.i>=z.qs.length) return `<p class="eyebrow">Quiz done</p><div class="score">${z.score}<span style="color:var(--dim)"> / ${z.max}</span></div><p class="lede">Questions you missed are saved under “Weak ones only” and come back tomorrow as review cards.</p><div class="row"><a class="btn pri" href="${z.back}" style="text-decoration:none">Back to chapter</a></div>`;
   const q=z.qs[z.i];
   const opts=q.type==='mcq'?q.options.map((o,k)=>`<button class="opt ${z.got?(o===q.answer?'right':(z.pick===o?'wrong':'')):''}" ${z.got?'disabled':''} data-act="pick" data-o="${esc(o)}">${esc(o)}</button>`).join(''):
     (z.got?`<div class="expl"><b style="color:var(--ink)">Answer:</b> ${esc(q.answer)}</div><div class="row"><button class="btn bad" data-act="selfmark" data-k="0">I missed it</button><button class="btn good" data-act="selfmark" data-k="1">I got it</button></div>`:`<button class="btn pri" data-act="reveal">Show answer</button>`);
-  return `<a class="back" href="#/chapter/${encodeURIComponent(z.ch)}/quiz">‹ Chapter</a><div class="prog"><i style="width:${z.i/z.qs.length*100}%"></i></div><p class="eyebrow">Question ${z.i+1}/${z.qs.length} · [${q.marks}]${q.tier?' · '+esc(q.tier):''}${z.i===0?` · ${z.qs.length} questions, ${z.qs.reduce((a,x)=>a+x.marks,0)} marks in total`:''}</p><p class="q">${esc(q.prompt)}</p>${opts}
+  return `<a class="back" href="${z.back}">‹ Chapter</a><div class="prog"><i style="width:${z.i/z.qs.length*100}%"></i></div><p class="eyebrow">Question ${z.i+1}/${z.qs.length} · [${q.marks}]${q.tier?' · '+esc(q.tier):''}${z.i===0?` · ${z.qs.length} questions, ${z.qs.reduce((a,x)=>a+x.marks,0)} marks in total`:''}</p><p class="q">${esc(q.prompt)}</p>${opts}
   ${z.got&&q.explanation?`<div class="expl">${esc(q.explanation)}</div>`:''}${z.got&&q.type==='mcq'?`<div class="row"><button class="btn pri" data-act="nextq">Next</button></div>`:''}`;
 }
 async function answerQ(ok){

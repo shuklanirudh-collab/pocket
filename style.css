@@ -150,3 +150,20 @@ sub,sup{font-size:.72em;line-height:0}
 .terms{margin:14px 0 0;padding:12px 16px;background:#4f46e50d;border-radius:var(--r-s);color:var(--mute);font-size:.95rem}.terms b{color:var(--ink)}
 
 pre.cb{margin:10px 0;padding:12px 14px;background:#1c1a33;color:#f3f1ff;border-radius:var(--r-s);overflow-x:auto;font:500 .9rem/1.55 ui-monospace,'Cascadia Mono',Consolas,monospace;white-space:pre}pre.cb code{background:none;color:inherit;padding:0;font:inherit}
+
+/* tables and charts in lessons (16 Dec 2026) */
+.tblw{overflow-x:auto;margin:12px 0;border:1px solid var(--line);border-radius:var(--r-s);background:var(--card)}
+.tbl{border-collapse:collapse;width:100%;font:400 .95rem/1.45 var(--sans,system-ui)}
+.tbl th{background:#4f46e50f;text-align:left;font-weight:700;color:var(--ink)}
+.tbl th,.tbl td{padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+.tbl tr:last-child td{border-bottom:0}
+.figc{margin:12px 0;padding:10px 6px 6px;background:var(--card);border:1px solid var(--line);border-radius:var(--r-s)}
+.chart{width:100%;height:auto;display:block;font-family:system-ui,sans-serif}
+.chart .ct{font-size:11.5px;font-weight:700;fill:var(--ink);text-anchor:middle}
+.chart .gl{stroke:var(--line);stroke-width:1}
+.chart .ay{font-size:9.5px;fill:var(--dim);text-anchor:end}
+.chart .ax{font-size:9.5px;fill:var(--mute);text-anchor:middle}
+.chart .al{font-size:10px;fill:var(--mute);text-anchor:middle}
+.chart .bar{fill:var(--acc)}.chart .bv{font-size:9.5px;font-weight:700;fill:var(--ink);text-anchor:middle}
+.chart .ln{fill:none;stroke:var(--acc);stroke-width:2.5}.chart .pt{fill:var(--hot)}
+.figc figcaption{margin:6px 10px 4px;color:var(--mute);font-size:.85rem}
