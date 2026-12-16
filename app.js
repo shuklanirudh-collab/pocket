@@ -35,8 +35,7 @@ const fmt=t=>{const bl=[];let r=esc(t).replace(/```(\w+)?\n([\s\S]*?)```/g,(m,la
 const clean=t=>{const x=String(t);if(/^\s*(?:\d+\.\s|Exam-style:)/.test(x))return x;
   return x.replace(/\s*\*\*\[[^\]]*\]\*\*/g,'').replace(/\s*\[[^\]]*(?:check|source|found by search|not opened)[^\]]*\]/gi,'')
    .replace(/\((?:[A-Z][\w.\- ]+ et al\.? ?\d{4}):\s*([^()]*)\)/g,'($1)')
-   .replace(/\s*\((?:[^()]*?(?:et al\.?|OpenStax|Khan Academy|PubMed|PMC|checked)[^()]*)\)/g,'')
-   .replace(/\bhis\b/g,'your').replace(/\bHis\b/g,'Your')};
+   .replace(/\s*\((?:[^()]*?(?:et al\.?|OpenStax|Khan Academy|PubMed|PMC|checked)[^()]*)\)/g,'')};
 const msg=(el,t,k='')=>{el.className='msg '+k;el.textContent=t};
 const day=()=>dayKey();
 
